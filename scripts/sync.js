@@ -15,11 +15,13 @@ const force = process.argv.includes("--force");
 
 try {
   await sequelize.authenticate();
-  await ensureNativeEnums(sequelize);
-
   if (force) {
     console.warn("WARNING: --force drops ALL tables and their data");
   }
+
+  // Con --force también se recrean los tipos ENUM nativos: sync no los borra
+  // y una base vieja quedaría con valores desactualizados.
+  await ensureNativeEnums(sequelize, { reset: force });
 
   await sequelize.sync({
     alter: !force,

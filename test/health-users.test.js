@@ -29,6 +29,7 @@ describe("Users regression", () => {
       name: "Grace Hopper",
       email: "grace@example.com",
       password: "Password123!",
+      role: "RECEPTIONIST",
     });
 
     assert.equal(res.status, 201);
@@ -36,7 +37,7 @@ describe("Users regression", () => {
     assert.deepEqual(Object.keys(res.body.data), USER_KEYS);
     assert.equal(res.body.data.name, "Grace Hopper");
     assert.equal(res.body.data.email, "grace@example.com");
-    assert.equal(res.body.data.role, "ROLE_USER");
+    assert.equal(res.body.data.role, "RECEPTIONIST");
     assert.equal("password" in res.body.data, false);
   });
 
@@ -47,6 +48,7 @@ describe("Users regression", () => {
       name: "Other User",
       email: "duplicate@example.com",
       password: "Password123!",
+      role: "DOCTOR",
     });
 
     assert.equal(res.status, 409);
