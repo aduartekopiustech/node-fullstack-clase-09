@@ -1,4 +1,5 @@
 import * as yup from "yup";
+import { NATIVE_ENUMS } from "../config/native-enums.js";
 
 // Los campos se escriben una sola vez y se reusan en los contratos.
 const name = yup.string().trim().min(2).max(120);
@@ -6,15 +7,20 @@ const email = yup.string().trim().lowercase().email().max(255);
 const password = yup.string().trim().min(8).max(72);
 const role = yup
   .string()
-  .oneOf(["ROLE_USER", "ROLE_ADMIN"], "Role must be ROLE_USER or ROLE_ADMIN");
+  .oneOf(
+    NATIVE_ENUMS.user_role,
+    "Role must be ADMIN, DOCTOR or RECEPTIONIST",
+  );
 
-// Crear: name, email y password son obligatorios. El rol no se acepta:
-// si el cliente pudiera mandarlo, se autoasignaría ROLE_ADMIN.
+// Crear: name, email, password y role son obligatorios. Aceptar `role` acá
+// es un riesgo de Mass Assignment (alguien podría crearse ADMIN), por eso el
+// alta de usuarios queda reservada a ADMIN cuando se protegen las rutas.
 export const createUserDto = yup
   .object({
     name: name.required(),
     email: email.required(),
     password: password.required(),
+    role: role.required(),
   })
   .noUnknown(true, "Unknown fields are not allowed");
 

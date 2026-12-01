@@ -30,7 +30,8 @@ export function assertTestDatabase() {
 export async function prepareDatabase() {
   assertTestDatabase();
   await sequelize.authenticate();
-  await ensureNativeEnums(sequelize);
+  // reset: recrea los tipos ENUM nativos aunque la base tenga valores viejos.
+  await ensureNativeEnums(sequelize, { reset: true });
   await sequelize.sync({ force: true });
 }
 
@@ -76,6 +77,7 @@ export async function createUser(overrides = {}) {
     name: "Ada Lovelace",
     email: `user${seq}@example.com`,
     password: "Password123!",
+    role: "RECEPTIONIST",
     ...overrides,
   });
 

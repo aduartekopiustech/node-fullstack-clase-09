@@ -25,7 +25,7 @@ userRouter.patch(
 // Cambiar un rol no es un PATCH de datos comunes: tiene su ruta y su guard.
 userRouter.patch(
   "/:id/role",
-  requireRole("ROLE_ADMIN"),
+  requireRole("ADMIN"),
   validateId("User"),
   validateBody(assignRoleDto),
   controller.assignRole,

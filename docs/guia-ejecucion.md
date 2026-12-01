@@ -38,7 +38,29 @@ Esta guía reúne los pasos operativos para levantar **Hospital API** desde cero
 4. **Detener el servidor de forma limpia**: presionar `Ctrl + C` (`SIGINT`). El proceso deja de aceptar conexiones HTTP, cierra el pool de Sequelize y finaliza con código `0`.
 
 > [!WARNING]
-> `npm run db:reset` ejecuta `sync({ force: true })` y **elimina todas las tablas y sus datos** en la base configurada antes de sembrar las 5 especialidades iniciales. Úsalo únicamente en el arranque inicial o cuando quieras reiniciar el entorno de desarrollo. Para actualizar el esquema o sembrar el catálogo sin borrar datos existentes, utiliza `npm run db:sync` y `npm run db:seed`.
+> `npm run db:reset` ejecuta `sync({ force: true })`, **elimina todas las tablas y sus datos** en la base configurada y **recrea los tipos ENUM nativos** (`user_role`, `appointment_status`) con `DROP TYPE ... CASCADE`, antes de sembrar las 5 especialidades iniciales y los 3 usuarios de prueba. Úsalo únicamente en el arranque inicial o cuando quieras reiniciar el entorno de desarrollo. Para actualizar el esquema o sembrar el catálogo sin borrar datos existentes, utiliza `npm run db:sync` y `npm run db:seed`.
+
+### Usuarios de prueba
+
+`npm run db:reset` y `npm run db:seed` crean un usuario por rol, con la contraseña guardada como hash bcrypt (nunca en texto plano):
+
+| Email                         | Contraseña         | Rol            |
+| ----------------------------- | ------------------ | -------------- |
+| `admin@hospital.local`        | `Admin123!`        | `ADMIN`        |
+| `doctor@hospital.local`       | `Doctor123!`       | `DOCTOR`       |
+| `receptionist@hospital.local` | `Receptionist123!` | `RECEPTIONIST` |
+
+> [!CAUTION]
+> Estas credenciales son **solo para desarrollo y tests**. Nunca las uses en un entorno real.
+
+> [!IMPORTANT]
+> Una base de desarrollo creada antes del cambio de roles conserva el tipo `user_role` con los valores viejos (`ROLE_USER`, `ROLE_ADMIN`), porque `sync({ force: true })` borra tablas pero no tipos. En ese caso `npm run db:sync` falla rápido con código `1` y este mensaje:
+>
+> ```text
+> No se pudo sincronizar el esquema: Native enum "user_role" has values [ROLE_USER, ROLE_ADMIN] but the models expect [ADMIN, DOCTOR, RECEPTIONIST]. Run "npm run db:reset" (drops all data) to recreate it.
+> ```
+>
+> Los datos existentes no se migran: ejecuta `npm run db:reset` (**borra todos los datos**) para recrear el tipo y sembrar los usuarios de prueba.
 
 > [!NOTE]
 > El script `docker/init/01-create-test-db.sql` crea automáticamente la base `hospital_test` **solo cuando el volumen `./postgres` se inicializa vacío**. Si el contenedor ya había sido creado antes de montar `docker/init`, crea la base de pruebas una única vez con:
@@ -75,8 +97,8 @@ Los datos de PostgreSQL se almacenan en el volumen local `./postgres` montado en
 | `npm run dev`      | `node --watch src/server.js`                                              | `.env` (`hospitaldb`)    | Desarrollo local con recarga automática                        |
 | `npm start`        | `node src/server.js`                                                      | `.env` (`hospitaldb`)    | Ejecución estándar del servidor HTTP                           |
 | `npm run db:sync`  | `node scripts/sync.js` (`ensureNativeEnums` + `sync({ alter: true })`)    | `.env` (`hospitaldb`)    | Crear o sincronizar tablas y ENUMs sin vaciar registros        |
-| `npm run db:seed`  | `node scripts/seed.js` (`bulkCreate` con `ignoreDuplicates: true`)        | `.env` (`hospitaldb`)    | Sembrar las 5 especialidades base de forma idempotente         |
-| `npm run db:reset` | `node scripts/sync.js --force && node scripts/seed.js`                    | `.env` (`hospitaldb`)    | Recrear todas las tablas desde cero y sembrar especialidades   |
+| `npm run db:seed`  | `node scripts/seed.js` (`bulkCreate` con `ignoreDuplicates: true` + `findOrCreate` por email) | `.env` (`hospitaldb`)    | Sembrar las 5 especialidades base y los 3 usuarios de prueba de forma idempotente |
+| `npm run db:reset` | `node scripts/sync.js --force && node scripts/seed.js`                    | `.env` (`hospitaldb`)    | Recrear tablas y tipos ENUM desde cero y sembrar especialidades y usuarios de prueba |
 | `npm test`         | `node --env-file=.env.test --test --test-concurrency=1 "test/**/*.test.js"` | `.env.test` (`hospital_test`) | Ejecutar la suite completa de tests de integración aislados |
 
 ---
@@ -170,8 +192,12 @@ node --env-file=.env.test --test --test-concurrency=1 test/appointments.test.js
 - **Protección de la base de desarrollo**: `assertTestDatabase()` en `test/setup.js` exige `DB_NAME === "hospital_test"` antes de ejecutar `sync({ force: true })` o `TRUNCATE`. Si `.env.test` falta o `DB_NAME` apunta a `hospitaldb`, la corrida aborta con código distinto de `0` sin tocar los datos de desarrollo.
 - **Repetibilidad e independencia de orden**: `--test-concurrency=1` evita colisiones entre archivos y `beforeEach(resetTables)` ejecuta `TRUNCATE TABLE ... RESTART IDENTITY CASCADE` antes de cada caso.
 - **Cierre limpio**: `after(closeDatabase)` limpia las tablas y cierra el pool con `sequelize.close()`, terminando el proceso sin conexiones abiertas.
-- **Alcance (`58` tests en `6` archivos)**:
+- **Alcance (`81` tests en `10` archivos)**:
   - `test/health-users.test.js`: `GET /api/health` y regresión completa de `users`.
+  - `test/users-roles.test.js`: roles `ADMIN` / `DOCTOR` / `RECEPTIONIST` en alta y en `PATCH /api/users/:id/role`, rechazo `400` de roles viejos o ausentes, `403 FORBIDDEN` y `is_active = true` sin exponerse.
+  - `test/seed.test.js`: usuarios de prueba con hash bcrypt (`$2b$12$`) e idempotencia de `scripts/seed.js`.
+  - `test/native-enums.test.js`: creación de `user_role`, fallo rápido ante valores viejos y recreación con `reset: true`.
+  - `test/docs.test.js`: Swagger UI en `/docs` y contrato en `/openapi.yaml`.
   - `test/specialties.test.js`: listado, detalle, `404` e `INVALID_ID`.
   - `test/patients.test.js`: CRUD, `Location`, DTO de salida sin columnas internas, `400`, `404`, `409 DOCUMENT_NUMBER_TAKEN` e `INVALID_ID`.
   - `test/doctors.test.js`: CRUD, `specialty` anidada, `400 INVALID_REFERENCE`, `409 LICENSE_NUMBER_TAKEN`, `400`, `404` e `INVALID_ID`.
@@ -188,7 +214,7 @@ node --env-file=.env.test --test --test-concurrency=1 test/appointments.test.js
 - [ ] `http://localhost:3000/docs` renderiza Swagger UI con las 33 operaciones y `/openapi.yaml` sirve el contrato.
 - [ ] `npx @redocly/cli lint docs/openapi.yaml` finaliza sin errores.
 - [ ] `npx newman run docs/postman/Hospital-API.postman_collection.json -e docs/postman/Local.postman_environment.json` pasa las 68 solicitudes sin fallos.
-- [ ] `npm test` pasa los 58 tests contra `hospital_test` con código de salida `0`.
+- [ ] `npm test` pasa los 81 tests contra `hospital_test` con código de salida `0`.
 - [ ] `Ctrl + C` detiene el servidor y cierra el pool de conexiones limpiamente.
 
 <sub>[⬅ Volver al README principal](../README.md)</sub>

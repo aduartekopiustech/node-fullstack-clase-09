@@ -1,5 +1,6 @@
 import { DataTypes, Model } from "sequelize";
 import { sequelize } from "../config/database.js";
+import { NATIVE_ENUMS } from "../config/native-enums.js";
 
 export class User extends Model {}
 
@@ -34,15 +35,21 @@ User.init(
       // No usamos DataTypes.ENUM: Sequelize espera que ese tipo se llame
       // enum_users_role y sync({ alter: true }) falla con
       // "cannot cast type user_role to enum_users_role".
+      // Sin defaultValue: el rol se elige siempre de forma explícita al crear.
       type: "user_role",
       allowNull: false,
-      defaultValue: "ROLE_USER",
       validate: {
         isIn: {
-          args: [["ROLE_USER", "ROLE_ADMIN"]],
+          args: [NATIVE_ENUMS.user_role],
           msg: "Invalid role",
         },
       },
+    },
+    isActive: {
+      // Un usuario inactivo conserva sus datos pero no puede autenticarse.
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: true,
     },
     password: {
       // Guarda el HASH, no el texto plano. Nunca se devuelve en una respuesta.

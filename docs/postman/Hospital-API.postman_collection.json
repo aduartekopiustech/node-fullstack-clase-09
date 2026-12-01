@@ -80,7 +80,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Postman User\",\n  \"email\": \"{{userEmail}}\",\n  \"password\": \"password123\"\n}"
+              "raw": "{\n  \"name\": \"Postman User\",\n  \"email\": \"{{userEmail}}\",\n  \"password\": \"password123\",\n  \"role\": \"RECEPTIONIST\"\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/api/users",
@@ -215,7 +215,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Duplicate User\",\n  \"email\": \"{{userEmail}}\",\n  \"password\": \"password123\"\n}"
+              "raw": "{\n  \"name\": \"Duplicate User\",\n  \"email\": \"{{userEmail}}\",\n  \"password\": \"password123\",\n  \"role\": \"RECEPTIONIST\"\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/api/users",

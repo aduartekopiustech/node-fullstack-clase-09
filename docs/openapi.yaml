@@ -72,7 +72,7 @@ paths:
                       - id: 1
                         name: Ada Lovelace
                         email: ada@example.com
-                        role: ROLE_USER
+                        role: RECEPTIONIST
     post:
       tags: [Users]
       summary: Create user
@@ -89,6 +89,7 @@ paths:
                   name: Ada Lovelace
                   email: ada@example.com
                   password: password123
+                  role: RECEPTIONIST
       responses:
         "201":
           description: User created
@@ -113,7 +114,7 @@ paths:
                       id: 1
                       name: Ada Lovelace
                       email: ada@example.com
-                      role: ROLE_USER
+                      role: RECEPTIONIST
         "400":
           $ref: "#/components/responses/ValidationError"
         "409":
@@ -152,7 +153,7 @@ paths:
                       - id: 1
                         name: Ada Lovelace
                         email: ada@example.com
-                        role: ROLE_USER
+                        role: RECEPTIONIST
 
   /api/users/{id}:
     parameters:
@@ -179,7 +180,7 @@ paths:
                       id: 1
                       name: Ada Lovelace
                       email: ada@example.com
-                      role: ROLE_USER
+                      role: RECEPTIONIST
         "400":
           $ref: "#/components/responses/ValidationError"
         "404":
@@ -216,7 +217,7 @@ paths:
                       id: 1
                       name: Ada King
                       email: ada@example.com
-                      role: ROLE_USER
+                      role: RECEPTIONIST
         "400":
           $ref: "#/components/responses/ValidationError"
         "404":
@@ -1182,17 +1183,17 @@ components:
           examples: [ada@example.com]
         role:
           type: string
-          enum: [ROLE_USER, ROLE_ADMIN]
-          examples: [ROLE_USER]
+          enum: [ADMIN, DOCTOR, RECEPTIONIST]
+          examples: [RECEPTIONIST]
       examples:
         - id: 1
           name: Ada Lovelace
           email: ada@example.com
-          role: ROLE_USER
+          role: RECEPTIONIST
 
     UserInput:
       type: object
-      required: [name, email, password]
+      required: [name, email, password, role]
       properties:
         name:
           type: string
@@ -1211,10 +1212,15 @@ components:
           maxLength: 72
           writeOnly: true
           examples: [password123]
+        role:
+          type: string
+          enum: [ADMIN, DOCTOR, RECEPTIONIST]
+          examples: [RECEPTIONIST]
       examples:
         - name: Ada Lovelace
           email: ada@example.com
           password: password123
+          role: RECEPTIONIST
 
     UserUpdate:
       type: object

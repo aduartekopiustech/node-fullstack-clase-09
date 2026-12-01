@@ -1,10 +1,8 @@
-import bcrypt from "bcrypt";
 import { Op } from "sequelize";
 import { User } from "../models/index.js";
 import { toUserResponse } from "../dtos/user.dto.js";
 import { AppError } from "../errors/app-error.js";
-
-const SALT_ROUNDS = 12;
+import { hashPassword } from "../utils/password.js";
 
 const userNotFound = () =>
   new AppError("User not found", { status: 404, code: "USER_NOT_FOUND" });
@@ -53,7 +51,7 @@ export const create = async (req, res) => {
 
   const user = await User.create({
     ...data,
-    password: await bcrypt.hash(plainPassword, SALT_ROUNDS),
+    password: await hashPassword(plainPassword),
   });
 
   res
@@ -72,7 +70,7 @@ export const update = async (req, res) => {
   const { password: plainPassword, ...data } = req.dto;
 
   if (plainPassword) {
-    data.password = await bcrypt.hash(plainPassword, SALT_ROUNDS);
+    data.password = await hashPassword(plainPassword);
   }
 
   await user.update(data);
