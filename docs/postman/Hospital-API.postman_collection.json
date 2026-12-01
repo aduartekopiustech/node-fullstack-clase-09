@@ -1,0 +1,1719 @@
+{
+  "info": {
+    "_postman_id": "c9f5a51d-7f3d-4e5f-9d2a-hospital-api",
+    "name": "Hospital API",
+    "description": "Hospital API verification flow with dynamic test data and captured ids.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Health check",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK and healthy status', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.equal('ok');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "health"]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Users",
+      "item": [
+        {
+          "name": "Create user",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('userEmail', `user-${Date.now()}@example.com`);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created with Location and safe output', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  const { data } = pm.response.json();",
+                  "  pm.expect(pm.response.headers.get('Location')).to.equal(`/api/users/${data.id}`);",
+                  "  pm.expect(data).to.have.keys(['id', 'name', 'email', 'role']);",
+                  "  pm.expect(data).not.to.have.property('password');",
+                  "  pm.collectionVariables.set('userId', data.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postman User\",\n  \"email\": \"{{userEmail}}\",\n  \"password\": \"password123\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/users",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get user by id",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK with captured id', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const { data } = pm.response.json();",
+                  "  pm.expect(data.id).to.equal(pm.collectionVariables.get('userId'));",
+                  "  pm.expect(data).not.to.have.property('password');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/{{userId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users", "{{userId}}"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update user",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK with updated name', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().data.name).to.equal('Updated User');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Updated User\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/users/{{userId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users", "{{userId}}"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Search users",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK with created user in results', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const users = pm.response.json().data;",
+                  "  pm.expect(users.some((user) => user.id === pm.collectionVariables.get('userId'))).to.equal(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/search?keywords=updated",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users", "search"],
+              "query": [
+                {
+                  "key": "keywords",
+                  "value": "updated"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject duplicate email",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409 EMAIL_TAKEN', () => {",
+                  "  pm.response.to.have.status(409);",
+                  "  pm.expect(pm.response.json().error.code).to.equal('EMAIL_TAKEN');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Duplicate User\",\n  \"email\": \"{{userEmail}}\",\n  \"password\": \"password123\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/users",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject invalid user id",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 INVALID_ID', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().error.code).to.equal('INVALID_ID');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/abc",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users", "abc"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Return missing user",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404 USER_NOT_FOUND', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  pm.expect(pm.response.json().error.code).to.equal('USER_NOT_FOUND');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/999999",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users", "999999"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete user",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('204 No Content', () => {",
+                  "  pm.response.to.have.status(204);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/{{userId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users", "{{userId}}"]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Patients",
+      "item": [
+        {
+          "name": "Create patient",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.collectionVariables.set('patientDocument', `3${Date.now().toString().slice(-9)}`);"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created with Location and patient output', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  const { data } = pm.response.json();",
+                  "  pm.expect(pm.response.headers.get('Location')).to.equal(`/api/patients/${data.id}`);",
+                  "  pm.expect(data).to.have.keys(['id', 'firstName', 'lastName', 'documentNumber', 'birthDate']);",
+                  "  pm.collectionVariables.set('patientId', data.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Postman\",\n  \"lastName\": \"Patient\",\n  \"documentNumber\": \"{{patientDocument}}\",\n  \"birthDate\": \"1990-01-01\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/patients", "host": ["{{baseUrl}}"], "path": ["api", "patients"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Get patient by id",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK with captured patient id', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().data.id).to.equal(pm.collectionVariables.get('patientId'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/patients/{{patientId}}", "host": ["{{baseUrl}}"], "path": ["api", "patients", "{{patientId}}"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Update patient",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK with updated last name', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().data.lastName).to.equal('Updated');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"lastName\": \"Updated\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/patients/{{patientId}}", "host": ["{{baseUrl}}"], "path": ["api", "patients", "{{patientId}}"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Search patients",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK with created patient in search', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const patients = pm.response.json().data;",
+                  "  pm.expect(patients.some((patient) => patient.id === pm.collectionVariables.get('patientId'))).to.equal(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/patients/search?keywords=updated",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "patients", "search"],
+              "query": [{ "key": "keywords", "value": "updated" }]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject duplicate document",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409 DOCUMENT_NUMBER_TAKEN', () => {",
+                  "  pm.response.to.have.status(409);",
+                  "  pm.expect(pm.response.json().error.code).to.equal('DOCUMENT_NUMBER_TAKEN');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Postman\",\n  \"lastName\": \"Patient\",\n  \"documentNumber\": \"{{patientDocument}}\",\n  \"birthDate\": \"1990-01-01\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/patients", "host": ["{{baseUrl}}"], "path": ["api", "patients"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject invalid patient id",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 INVALID_ID', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().error.code).to.equal('INVALID_ID');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/patients/abc", "host": ["{{baseUrl}}"], "path": ["api", "patients", "abc"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Return missing patient",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404 PATIENT_NOT_FOUND', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  pm.expect(pm.response.json().error.code).to.equal('PATIENT_NOT_FOUND');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/patients/999999", "host": ["{{baseUrl}}"], "path": ["api", "patients", "999999"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete patient",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('204 No Content', () => {",
+                  "  pm.response.to.have.status(204);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/patients/{{patientId}}", "host": ["{{baseUrl}}"], "path": ["api", "patients", "{{patientId}}"] }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Specialties",
+      "item": [
+        {
+          "name": "List specialties",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK with seeded specialties', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const specialties = pm.response.json().data;",
+                  "  pm.expect(specialties.length).to.be.at.least(5);",
+                  "  pm.expect(specialties[0]).to.have.keys(['id', 'name']);",
+                  "  pm.collectionVariables.set('specialtyId', specialties[0].id);",
+                  "  pm.collectionVariables.set('otherSpecialtyId', specialties[1].id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/specialties", "host": ["{{baseUrl}}"], "path": ["api", "specialties"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Get specialty by id",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK with specialty detail', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().data.id).to.equal(pm.collectionVariables.get('specialtyId'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/specialties/{{specialtyId}}"
+          },
+          "response": []
+        },
+        {
+          "name": "Reject invalid specialty id",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 INVALID_ID', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().error.code).to.equal('INVALID_ID');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/specialties/abc", "host": ["{{baseUrl}}"], "path": ["api", "specialties", "abc"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Return missing specialty",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404 SPECIALTY_NOT_FOUND', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  pm.expect(pm.response.json().error.code).to.equal('SPECIALTY_NOT_FOUND');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/specialties/999999", "host": ["{{baseUrl}}"], "path": ["api", "specialties", "999999"] }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Doctors",
+      "item": [
+        {
+          "name": "Create doctor",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.collectionVariables.set('doctorLicense', `MN-${Date.now()}`);"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created with nested specialty', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  const { data } = pm.response.json();",
+                  "  pm.expect(pm.response.headers.get('Location')).to.equal(`/api/doctors/${data.id}`);",
+                  "  pm.expect(data.specialty).to.have.keys(['id', 'name']);",
+                  "  pm.expect(data).not.to.have.property('specialtyId');",
+                  "  pm.collectionVariables.set('doctorId', data.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Postman\",\n  \"lastName\": \"Doctor\",\n  \"licenseNumber\": \"{{doctorLicense}}\",\n  \"specialtyId\": {{specialtyId}}\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/doctors", "host": ["{{baseUrl}}"], "path": ["api", "doctors"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Get doctor by id",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK with doctor and specialty', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const { data } = pm.response.json();",
+                  "  pm.expect(data.id).to.equal(pm.collectionVariables.get('doctorId'));",
+                  "  pm.expect(data.specialty.id).to.equal(pm.collectionVariables.get('specialtyId'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/doctors/{{doctorId}}", "host": ["{{baseUrl}}"], "path": ["api", "doctors", "{{doctorId}}"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Update doctor",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK with updated name and specialty', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const { data } = pm.response.json();",
+                  "  pm.expect(data.lastName).to.equal('Updated');",
+                  "  pm.expect(data.specialty.id).to.equal(pm.collectionVariables.get('otherSpecialtyId'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"lastName\": \"Updated\",\n  \"specialtyId\": {{otherSpecialtyId}}\n}" },
+            "url": { "raw": "{{baseUrl}}/api/doctors/{{doctorId}}", "host": ["{{baseUrl}}"], "path": ["api", "doctors", "{{doctorId}}"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Search doctors",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK with created doctor in search', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const doctors = pm.response.json().data;",
+                  "  pm.expect(doctors.some((doctor) => doctor.id === pm.collectionVariables.get('doctorId'))).to.equal(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/doctors/search?keywords=updated",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "doctors", "search"],
+              "query": [{ "key": "keywords", "value": "updated" }]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject duplicate doctor license",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409 LICENSE_NUMBER_TAKEN', () => {",
+                  "  pm.response.to.have.status(409);",
+                  "  pm.expect(pm.response.json().error.code).to.equal('LICENSE_NUMBER_TAKEN');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Postman\",\n  \"lastName\": \"Doctor\",\n  \"licenseNumber\": \"{{doctorLicense}}\",\n  \"specialtyId\": {{specialtyId}}\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/doctors", "host": ["{{baseUrl}}"], "path": ["api", "doctors"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject invalid specialty reference",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.collectionVariables.set('invalidDoctorLicense', `MN-X${Date.now()}`);"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 INVALID_REFERENCE', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().error.code).to.equal('INVALID_REFERENCE');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Postman\",\n  \"lastName\": \"Doctor\",\n  \"licenseNumber\": \"{{invalidDoctorLicense}}\",\n  \"specialtyId\": 999999\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/doctors", "host": ["{{baseUrl}}"], "path": ["api", "doctors"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject invalid doctor id",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 INVALID_ID', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().error.code).to.equal('INVALID_ID');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/doctors/abc", "host": ["{{baseUrl}}"], "path": ["api", "doctors", "abc"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Return missing doctor",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404 DOCTOR_NOT_FOUND', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  pm.expect(pm.response.json().error.code).to.equal('DOCTOR_NOT_FOUND');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/doctors/999999", "host": ["{{baseUrl}}"], "path": ["api", "doctors", "999999"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete doctor",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('204 No Content', () => {",
+                  "  pm.response.to.have.status(204);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/doctors/{{doctorId}}", "host": ["{{baseUrl}}"], "path": ["api", "doctors", "{{doctorId}}"] }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Nurses",
+      "item": [
+        {
+          "name": "Create nurse",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.collectionVariables.set('nurseLicense', `RN-${Date.now()}`);"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created without specialty', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  const { data } = pm.response.json();",
+                  "  pm.expect(pm.response.headers.get('Location')).to.equal(`/api/nurses/${data.id}`);",
+                  "  pm.expect(data).to.have.keys(['id', 'firstName', 'lastName', 'licenseNumber']);",
+                  "  pm.expect(data).not.to.have.property('specialty');",
+                  "  pm.collectionVariables.set('nurseId', data.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Postman\",\n  \"lastName\": \"Nurse\",\n  \"licenseNumber\": \"{{nurseLicense}}\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/nurses", "host": ["{{baseUrl}}"], "path": ["api", "nurses"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Get nurse by id",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK with captured nurse id', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().data.id).to.equal(pm.collectionVariables.get('nurseId'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/nurses/{{nurseId}}", "host": ["{{baseUrl}}"], "path": ["api", "nurses", "{{nurseId}}"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Update nurse",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK with updated last name', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().data.lastName).to.equal('Updated');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"lastName\": \"Updated\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/nurses/{{nurseId}}", "host": ["{{baseUrl}}"], "path": ["api", "nurses", "{{nurseId}}"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Search nurses",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK with created nurse in search', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const nurses = pm.response.json().data;",
+                  "  pm.expect(nurses.some((nurse) => nurse.id === pm.collectionVariables.get('nurseId'))).to.equal(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/nurses/search?keywords=updated",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "nurses", "search"],
+              "query": [{ "key": "keywords", "value": "updated" }]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject duplicate nurse license",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409 LICENSE_NUMBER_TAKEN', () => {",
+                  "  pm.response.to.have.status(409);",
+                  "  pm.expect(pm.response.json().error.code).to.equal('LICENSE_NUMBER_TAKEN');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Postman\",\n  \"lastName\": \"Nurse\",\n  \"licenseNumber\": \"{{nurseLicense}}\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/nurses", "host": ["{{baseUrl}}"], "path": ["api", "nurses"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject specialty field for nurse",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 VALIDATION_ERROR with details', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  const { error } = pm.response.json();",
+                  "  pm.expect(error.code).to.equal('VALIDATION_ERROR');",
+                  "  pm.expect(error.details).to.be.an('array').that.is.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Postman\",\n  \"lastName\": \"Nurse\",\n  \"licenseNumber\": \"{{nurseLicense}}\",\n  \"specialtyId\": 1\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/nurses", "host": ["{{baseUrl}}"], "path": ["api", "nurses"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject invalid nurse id",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 INVALID_ID', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().error.code).to.equal('INVALID_ID');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/nurses/abc", "host": ["{{baseUrl}}"], "path": ["api", "nurses", "abc"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Return missing nurse",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404 NURSE_NOT_FOUND', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  pm.expect(pm.response.json().error.code).to.equal('NURSE_NOT_FOUND');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/nurses/999999", "host": ["{{baseUrl}}"], "path": ["api", "nurses", "999999"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete nurse",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('204 No Content', () => {",
+                  "  pm.response.to.have.status(204);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/nurses/{{nurseId}}", "host": ["{{baseUrl}}"], "path": ["api", "nurses", "{{nurseId}}"] }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Appointments",
+      "item": [
+        {
+          "name": "Setup patient for appointments",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.collectionVariables.set('appointmentPatientDocument', `3${Date.now().toString().slice(-9)}`);"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created appointment patient', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.collectionVariables.set('appointmentPatientId', pm.response.json().data.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Postman\",\n  \"lastName\": \"Appointment\",\n  \"documentNumber\": \"{{appointmentPatientDocument}}\",\n  \"birthDate\": \"1990-01-01\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/patients", "host": ["{{baseUrl}}"], "path": ["api", "patients"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Setup doctor for appointments",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.collectionVariables.set('appointmentDoctorLicense', `MN-${Date.now()}`);"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created appointment doctor', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.collectionVariables.set('appointmentDoctorId', pm.response.json().data.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Postman\",\n  \"lastName\": \"Appointment\",\n  \"licenseNumber\": \"{{appointmentDoctorLicense}}\",\n  \"specialtyId\": {{specialtyId}}\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/doctors", "host": ["{{baseUrl}}"], "path": ["api", "doctors"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Create appointment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created with nested parties', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  const { data } = pm.response.json();",
+                  "  pm.expect(pm.response.headers.get('Location')).to.equal(`/api/appointments/${data.id}`);",
+                  "  pm.expect(data.status).to.equal('SCHEDULED');",
+                  "  pm.expect(data.cancelledAt).to.equal(null);",
+                  "  pm.expect(data.patient.id).to.equal(pm.collectionVariables.get('appointmentPatientId'));",
+                  "  pm.expect(data.doctor.id).to.equal(pm.collectionVariables.get('appointmentDoctorId'));",
+                  "  pm.collectionVariables.set('appointmentId', data.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"patientId\": {{appointmentPatientId}},\n  \"doctorId\": {{appointmentDoctorId}},\n  \"scheduledAt\": \"2027-03-15T14:30:00.000Z\",\n  \"durationMinutes\": 30,\n  \"reason\": \"Control general\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/appointments", "host": ["{{baseUrl}}"], "path": ["api", "appointments"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Get appointment by id",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK with appointment detail', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const { data } = pm.response.json();",
+                  "  pm.expect(data.id).to.equal(pm.collectionVariables.get('appointmentId'));",
+                  "  pm.expect(data.patient).to.have.keys(['id', 'firstName', 'lastName']);",
+                  "  pm.expect(data.doctor).to.have.keys(['id', 'firstName', 'lastName']);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/appointments/{{appointmentId}}", "host": ["{{baseUrl}}"], "path": ["api", "appointments", "{{appointmentId}}"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Update appointment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK with updated duration and reason', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const { data } = pm.response.json();",
+                  "  pm.expect(data.durationMinutes).to.equal(45);",
+                  "  pm.expect(data.reason).to.equal('Control actualizado');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"durationMinutes\": 45,\n  \"reason\": \"Control actualizado\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/appointments/{{appointmentId}}", "host": ["{{baseUrl}}"], "path": ["api", "appointments", "{{appointmentId}}"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject duplicate doctor slot",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409 DOCTOR_SLOT_TAKEN', () => {",
+                  "  pm.response.to.have.status(409);",
+                  "  pm.expect(pm.response.json().error.code).to.equal('DOCTOR_SLOT_TAKEN');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"patientId\": {{appointmentPatientId}},\n  \"doctorId\": {{appointmentDoctorId}},\n  \"scheduledAt\": \"2027-03-15T14:30:00.000Z\",\n  \"durationMinutes\": 30,\n  \"reason\": \"Turno duplicado\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/appointments", "host": ["{{baseUrl}}"], "path": ["api", "appointments"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject invalid patient reference",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 INVALID_REFERENCE for patient', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().error.code).to.equal('INVALID_REFERENCE');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"patientId\": 999999,\n  \"doctorId\": {{appointmentDoctorId}},\n  \"scheduledAt\": \"2027-03-16T14:30:00.000Z\",\n  \"reason\": \"Referencia inválida\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/appointments", "host": ["{{baseUrl}}"], "path": ["api", "appointments"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject invalid doctor reference",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 INVALID_REFERENCE for doctor', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().error.code).to.equal('INVALID_REFERENCE');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"patientId\": {{appointmentPatientId}},\n  \"doctorId\": 999999,\n  \"scheduledAt\": \"2027-03-16T14:30:00.000Z\",\n  \"reason\": \"Referencia inválida\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/appointments", "host": ["{{baseUrl}}"], "path": ["api", "appointments"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject invalid appointment id",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 INVALID_ID', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().error.code).to.equal('INVALID_ID');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/appointments/abc", "host": ["{{baseUrl}}"], "path": ["api", "appointments", "abc"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Return missing appointment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404 APPOINTMENT_NOT_FOUND', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  pm.expect(pm.response.json().error.code).to.equal('APPOINTMENT_NOT_FOUND');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/appointments/999999", "host": ["{{baseUrl}}"], "path": ["api", "appointments", "999999"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Create next-day appointment",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/appointments",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"patientId\": {{appointmentPatientId}},\n  \"doctorId\": {{appointmentDoctorId}},\n  \"scheduledAt\": \"2027-03-16T09:00:00.000Z\"\n}"
+            }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Next-day appointment belongs to the same doctor and patient', () => {",
+              "  pm.response.to.have.status(201);",
+              "  const { data } = pm.response.json();",
+              "  pm.expect(data.doctor.id).to.equal(pm.collectionVariables.get('appointmentDoctorId'));",
+              "  pm.expect(data.patient.id).to.equal(pm.collectionVariables.get('appointmentPatientId'));",
+              "  pm.collectionVariables.set('secondAppointmentId', data.id);",
+              "});"
+            ] }
+          }]
+        },
+        {
+          "name": "Search all appointments in chronological order",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/appointments/search" },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Both appointments appear in an ascending agenda', () => {",
+              "  pm.response.to.have.status(200);",
+              "  const { data } = pm.response.json();",
+              "  const times = data.map(a => Date.parse(a.scheduledAt));",
+              "  pm.expect(times).to.deep.equal([...times].sort((a, b) => a - b));",
+              "  pm.expect(data.map(a => a.id)).to.include.members([pm.collectionVariables.get('appointmentId'), pm.collectionVariables.get('secondAppointmentId')]);",
+              "});"
+            ] }
+          }]
+        },
+        {
+          "name": "Search appointments by doctor",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/appointments/search?doctorId={{appointmentDoctorId}}" },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Only appointments for the captured doctor are returned', () => {",
+              "  pm.response.to.have.status(200);",
+              "  const { data } = pm.response.json();",
+              "  pm.expect(data.map(a => a.id)).to.have.members([pm.collectionVariables.get('appointmentId'), pm.collectionVariables.get('secondAppointmentId')]);",
+              "  pm.expect(data.every(a => a.doctor.id === pm.collectionVariables.get('appointmentDoctorId'))).to.equal(true);",
+              "});"
+            ] }
+          }]
+        },
+        {
+          "name": "Search appointments by UTC day",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/appointments/search?date=2027-03-15" },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('The 14:30 slot is included and the next day is excluded', () => {",
+              "  pm.response.to.have.status(200);",
+              "  const { data } = pm.response.json();",
+              "  const ids = data.map(a => a.id);",
+              "  pm.expect(ids).to.include(pm.collectionVariables.get('appointmentId'));",
+              "  pm.expect(ids).not.to.include(pm.collectionVariables.get('secondAppointmentId'));",
+              "  pm.expect(data.every(a => a.scheduledAt.startsWith('2027-03-15'))).to.equal(true);",
+              "});"
+            ] }
+          }]
+        },
+        {
+          "name": "Search appointments by patient document",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/appointments/search?documentNumber={{appointmentPatientDocument}}" },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('The exact document selects both appointments for its patient', () => {",
+              "  pm.response.to.have.status(200);",
+              "  const { data } = pm.response.json();",
+              "  pm.expect(data.map(a => a.id)).to.have.members([pm.collectionVariables.get('appointmentId'), pm.collectionVariables.get('secondAppointmentId')]);",
+              "  pm.expect(data.every(a => a.patient.id === pm.collectionVariables.get('appointmentPatientId'))).to.equal(true);",
+              "});"
+            ] }
+          }]
+        },
+        {
+          "name": "Search appointments by patient name fragment",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/appointments/search?patientName=pOiNtMeNt" },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Patient name matches a mixed-case substring', () => {",
+              "  pm.response.to.have.status(200);",
+              "  const { data } = pm.response.json();",
+              "  pm.expect(data.map(a => a.id)).to.include.members([pm.collectionVariables.get('appointmentId'), pm.collectionVariables.get('secondAppointmentId')]);",
+              "  pm.expect(data.every(({ patient }) => [patient.firstName, patient.lastName].some(name => name.toLowerCase().includes('pointment')))).to.equal(true);",
+              "});"
+            ] }
+          }]
+        },
+        {
+          "name": "Search appointments using all four filters",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/appointments/search?doctorId={{appointmentDoctorId}}&date=2027-03-15&documentNumber={{appointmentPatientDocument}}&patientName=POSTMAN" },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Only the first appointment matches every filter', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json().data.map(a => a.id)).to.deep.equal([pm.collectionVariables.get('appointmentId')]);",
+              "});"
+            ] }
+          }]
+        },
+        {
+          "name": "Reject nonnumeric doctor query",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/appointments/search?doctorId=abc" },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('400 VALIDATION_ERROR with query details', () => {",
+              "  pm.response.to.have.status(400);",
+              "  const { error } = pm.response.json();",
+              "  pm.expect(error.code).to.equal('VALIDATION_ERROR');",
+              "  pm.expect(error.details).to.be.an('array').that.is.not.empty;",
+              "});"
+            ] }
+          }]
+        },
+        {
+          "name": "Reject client-supplied cancellation time",
+          "request": {
+            "method": "PATCH", "url": "{{baseUrl}}/api/appointments/{{appointmentId}}",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"status\":\"CANCELLED\",\"cancelledAt\":\"2000-01-01T00:00:00Z\"}" }
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('400 VALIDATION_ERROR for server-managed cancelledAt', () => {",
+            "  pm.response.to.have.status(400);",
+            "  pm.expect(pm.response.json().error.code).to.equal('VALIDATION_ERROR');",
+            "});"
+          ] } }]
+        },
+        {
+          "name": "Cancel first appointment",
+          "request": {
+            "method": "PATCH", "url": "{{baseUrl}}/api/appointments/{{appointmentId}}",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"status\":\"CANCELLED\"}" }
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200 CANCELLED with a server timestamp', () => {",
+            "  pm.response.to.have.status(200);",
+            "  const { data } = pm.response.json();",
+            "  pm.expect(data.id).to.equal(pm.collectionVariables.get('appointmentId'));",
+            "  pm.expect(data.status).to.equal('CANCELLED');",
+            "  pm.expect(data.cancelledAt).to.be.a('string');",
+            "  pm.expect(Number.isFinite(Date.parse(data.cancelledAt))).to.equal(true);",
+            "  pm.collectionVariables.set('firstCancelledAt', data.cancelledAt);",
+            "});"
+          ] } }]
+        },
+        {
+          "name": "Reject repeat cancellation",
+          "request": {
+            "method": "PATCH", "url": "{{baseUrl}}/api/appointments/{{appointmentId}}",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"status\":\"CANCELLED\"}" }
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('409 APPOINTMENT_ALREADY_CANCELLED', () => {",
+            "  pm.response.to.have.status(409);",
+            "  pm.expect(pm.response.json().error.code).to.equal('APPOINTMENT_ALREADY_CANCELLED');",
+            "});"
+          ] } }]
+        },
+        {
+          "name": "Read the cancelled appointment after the conflict",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/appointments/{{appointmentId}}" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Cancellation preserves the appointment and its original timestamp', () => {",
+            "  pm.response.to.have.status(200);",
+            "  const { data } = pm.response.json();",
+            "  pm.expect(data.id).to.equal(pm.collectionVariables.get('appointmentId'));",
+            "  pm.expect(data.status).to.equal('CANCELLED');",
+            "  pm.expect(data.cancelledAt).to.equal(pm.collectionVariables.get('firstCancelledAt'));",
+            "});"
+          ] } }]
+        },
+        {
+          "name": "Reject deletion of the patient while appointments exist",
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/api/patients/{{appointmentPatientId}}" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('409 PATIENT_HAS_APPOINTMENTS', () => {",
+            "  pm.response.to.have.status(409);",
+            "  pm.expect(pm.response.json().error.code).to.equal('PATIENT_HAS_APPOINTMENTS');",
+            "});"
+          ] } }]
+        },
+        {
+          "name": "Reject deletion of the doctor while appointments exist",
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/api/doctors/{{appointmentDoctorId}}" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('409 DOCTOR_HAS_APPOINTMENTS', () => {",
+            "  pm.response.to.have.status(409);",
+            "  pm.expect(pm.response.json().error.code).to.equal('DOCTOR_HAS_APPOINTMENTS');",
+            "});"
+          ] } }]
+        },
+        {
+          "name": "Delete next-day appointment",
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/api/appointments/{{secondAppointmentId}}" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('204 No Content for the second appointment', () => pm.response.to.have.status(204));"
+          ] } }]
+        },
+        {
+          "name": "Delete cancelled appointment",
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/api/appointments/{{appointmentId}}" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('204 No Content for the first appointment', () => pm.response.to.have.status(204));"
+          ] } }]
+        },
+        {
+          "name": "Confirm the deleted appointment no longer exists",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/appointments/{{appointmentId}}" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('404 APPOINTMENT_NOT_FOUND after deletion', () => {",
+            "  pm.response.to.have.status(404);",
+            "  pm.expect(pm.response.json().error.code).to.equal('APPOINTMENT_NOT_FOUND');",
+            "});"
+          ] } }]
+        },
+        {
+          "name": "Delete the appointment doctor",
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/api/doctors/{{appointmentDoctorId}}" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('204 No Content after removing doctor appointments', () => pm.response.to.have.status(204));"
+          ] } }]
+        },
+        {
+          "name": "Delete the appointment patient",
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/api/patients/{{appointmentPatientId}}" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('204 No Content after removing patient appointments', () => pm.response.to.have.status(204));"
+          ] } }]
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000"
+    },
+    {
+      "key": "userEmail",
+      "value": ""
+    },
+    {
+      "key": "userId",
+      "value": ""
+    },
+    {
+      "key": "patientDocument",
+      "value": ""
+    },
+    {
+      "key": "patientId",
+      "value": ""
+    },
+    {
+      "key": "doctorLicense",
+      "value": ""
+    },
+    {
+      "key": "doctorId",
+      "value": ""
+    },
+    {
+      "key": "invalidDoctorLicense",
+      "value": ""
+    },
+    {
+      "key": "nurseLicense",
+      "value": ""
+    },
+    {
+      "key": "nurseId",
+      "value": ""
+    },
+    {
+      "key": "appointmentPatientDocument",
+      "value": ""
+    },
+    {
+      "key": "appointmentPatientId",
+      "value": ""
+    },
+    {
+      "key": "appointmentDoctorLicense",
+      "value": ""
+    },
+    {
+      "key": "appointmentDoctorId",
+      "value": ""
+    },
+    {
+      "key": "appointmentId",
+      "value": ""
+    },
+    {
+      "key": "secondAppointmentId",
+      "value": ""
+    }
+  ]
+}

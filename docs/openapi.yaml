@@ -1,0 +1,1409 @@
+openapi: 3.2.1
+info:
+  title: Hospital API
+  summary: Patients, doctors, nurses, appointments and specialties
+  description: REST API for the Node.js course. The users resource comes from Class 7.
+  version: 1.0.0
+servers:
+  - url: http://localhost:3000
+    description: Local
+security: []
+tags:
+  - name: Health
+    description: Service status
+  - name: Users
+    description: Class 7 users
+  - name: Patients
+    description: Patients
+  - name: Doctors
+    description: Doctors and their specialty
+  - name: Nurses
+    description: Nurses
+  - name: Appointments
+    description: Appointments between patients and doctors
+  - name: Specialties
+    description: Read-only specialty catalog
+
+paths:
+  /api/health:
+    get:
+      tags: [Health]
+      summary: Health check
+      operationId: getHealth
+      responses:
+        "200":
+          description: API is up
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    examples: [ok]
+              examples:
+                ok:
+                  value:
+                    status: ok
+
+  /api/users:
+    get:
+      tags: [Users]
+      summary: List users
+      operationId: listUsers
+      responses:
+        "200":
+          description: User collection
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/User"
+              examples:
+                users:
+                  value:
+                    data:
+                      - id: 1
+                        name: Ada Lovelace
+                        email: ada@example.com
+                        role: ROLE_USER
+    post:
+      tags: [Users]
+      summary: Create user
+      operationId: createUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserInput"
+            examples:
+              ada:
+                value:
+                  name: Ada Lovelace
+                  email: ada@example.com
+                  password: password123
+      responses:
+        "201":
+          description: User created
+          headers:
+            Location:
+              description: URL of the created user
+              schema:
+                type: string
+                examples: [/api/users/1]
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/User"
+              examples:
+                created:
+                  value:
+                    data:
+                      id: 1
+                      name: Ada Lovelace
+                      email: ada@example.com
+                      role: ROLE_USER
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          $ref: "#/components/responses/DuplicateConflict"
+
+  /api/users/search:
+    get:
+      tags: [Users]
+      summary: Search users by name or email
+      operationId: searchUsers
+      parameters:
+        - name: keywords
+          in: query
+          required: false
+          description: Case-insensitive name or email fragment
+          schema:
+            type: string
+            examples: [ada]
+      responses:
+        "200":
+          description: Matching users
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/User"
+              examples:
+                matches:
+                  value:
+                    data:
+                      - id: 1
+                        name: Ada Lovelace
+                        email: ada@example.com
+                        role: ROLE_USER
+
+  /api/users/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Users]
+      summary: Get user by id
+      operationId: getUserById
+      responses:
+        "200":
+          description: User detail
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/User"
+              examples:
+                user:
+                  value:
+                    data:
+                      id: 1
+                      name: Ada Lovelace
+                      email: ada@example.com
+                      role: ROLE_USER
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Users]
+      summary: Update user
+      operationId: updateUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserUpdate"
+            examples:
+              rename:
+                value:
+                  name: Ada King
+      responses:
+        "200":
+          description: User updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/User"
+              examples:
+                updated:
+                  value:
+                    data:
+                      id: 1
+                      name: Ada King
+                      email: ada@example.com
+                      role: ROLE_USER
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/DuplicateConflict"
+    delete:
+      tags: [Users]
+      summary: Delete user
+      operationId: deleteUser
+      responses:
+        "204":
+          description: User deleted
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/patients:
+    get:
+      tags: [Patients]
+      summary: List patients
+      operationId: listPatients
+      responses:
+        "200":
+          description: Patient collection
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Patient"
+              examples:
+                patients:
+                  value:
+                    data:
+                      - { id: 1, firstName: Ada, lastName: Lovelace, documentNumber: "30111222", birthDate: "1985-12-10" }
+    post:
+      tags: [Patients]
+      summary: Create patient
+      operationId: createPatient
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PatientInput"
+            examples:
+              ada:
+                value: { firstName: Ada, lastName: Lovelace, documentNumber: "30111222", birthDate: "1985-12-10" }
+      responses:
+        "201":
+          description: Patient created
+          headers:
+            Location:
+              description: URL of the created patient
+              schema:
+                type: string
+                examples: [/api/patients/1]
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Patient"
+              examples:
+                created:
+                  value:
+                    data: { id: 1, firstName: Ada, lastName: Lovelace, documentNumber: "30111222", birthDate: "1985-12-10" }
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          $ref: "#/components/responses/DocumentNumberConflict"
+
+  /api/patients/search:
+    get:
+      tags: [Patients]
+      summary: Search patients by first or last name
+      operationId: searchPatients
+      parameters:
+        - name: keywords
+          in: query
+          required: false
+          description: Case-insensitive first or last name fragment
+          schema:
+            type: string
+            examples: [lovelace]
+      responses:
+        "200":
+          description: Matching patients
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Patient"
+              examples:
+                matches:
+                  value:
+                    data:
+                      - { id: 1, firstName: Ada, lastName: Lovelace, documentNumber: "30111222", birthDate: "1985-12-10" }
+
+  /api/patients/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Patients]
+      summary: Get patient by id
+      operationId: getPatientById
+      responses:
+        "200":
+          description: Patient detail
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Patient"
+              examples:
+                patient:
+                  value:
+                    data: { id: 1, firstName: Ada, lastName: Lovelace, documentNumber: "30111222", birthDate: "1985-12-10" }
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          $ref: "#/components/responses/PatientNotFound"
+    patch:
+      tags: [Patients]
+      summary: Update patient
+      operationId: updatePatient
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PatientUpdate"
+            examples:
+              rename:
+                value: { firstName: Ada, lastName: King }
+      responses:
+        "200":
+          description: Patient updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Patient"
+              examples:
+                updated:
+                  value:
+                    data: { id: 1, firstName: Ada, lastName: King, documentNumber: "30111222", birthDate: "1985-12-10" }
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          $ref: "#/components/responses/PatientNotFound"
+        "409":
+          $ref: "#/components/responses/DocumentNumberConflict"
+    delete:
+      tags: [Patients]
+      summary: Delete patient
+      operationId: deletePatient
+      responses:
+        "204":
+          description: Patient deleted
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          $ref: "#/components/responses/PatientNotFound"
+        "409":
+          $ref: "#/components/responses/PatientHasAppointments"
+
+  /api/specialties:
+    get:
+      tags: [Specialties]
+      summary: List specialties
+      operationId: listSpecialties
+      responses:
+        "200":
+          description: Specialty collection
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Specialty"
+              examples:
+                specialties:
+                  value:
+                    data:
+                      - { id: 1, name: Cardiología }
+                      - { id: 2, name: Pediatría }
+
+  /api/specialties/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Specialties]
+      summary: Get specialty by id
+      operationId: getSpecialtyById
+      responses:
+        "200":
+          description: Specialty detail
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Specialty"
+              examples:
+                specialty:
+                  value:
+                    data: { id: 1, name: Cardiología }
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          $ref: "#/components/responses/SpecialtyNotFound"
+
+  /api/doctors:
+    get:
+      tags: [Doctors]
+      summary: List doctors
+      operationId: listDoctors
+      responses:
+        "200":
+          description: Doctor collection
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Doctor"
+              examples:
+                doctors:
+                  value:
+                    data:
+                      - { id: 1, firstName: Gregory, lastName: House, licenseNumber: MN-88421, specialty: { id: 2, name: Diagnóstico clínico } }
+    post:
+      tags: [Doctors]
+      summary: Create doctor
+      operationId: createDoctor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DoctorInput"
+            examples:
+              house:
+                value: { firstName: Gregory, lastName: House, licenseNumber: MN-88421, specialtyId: 2 }
+      responses:
+        "201":
+          description: Doctor created
+          headers:
+            Location:
+              description: URL of the created doctor
+              schema:
+                type: string
+                examples: [/api/doctors/1]
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Doctor"
+              examples:
+                created:
+                  value:
+                    data: { id: 1, firstName: Gregory, lastName: House, licenseNumber: MN-88421, specialty: { id: 2, name: Diagnóstico clínico } }
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          $ref: "#/components/responses/LicenseNumberConflict"
+
+  /api/doctors/search:
+    get:
+      tags: [Doctors]
+      summary: Search doctors by first or last name
+      operationId: searchDoctors
+      parameters:
+        - name: keywords
+          in: query
+          required: false
+          description: Case-insensitive first or last name fragment
+          schema:
+            type: string
+            examples: [house]
+      responses:
+        "200":
+          description: Matching doctors
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Doctor"
+              examples:
+                matches:
+                  value:
+                    data:
+                      - { id: 1, firstName: Gregory, lastName: House, licenseNumber: MN-88421, specialty: { id: 2, name: Diagnóstico clínico } }
+
+  /api/doctors/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Doctors]
+      summary: Get doctor by id
+      operationId: getDoctorById
+      responses:
+        "200":
+          description: Doctor detail
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Doctor"
+              examples:
+                doctor:
+                  value:
+                    data: { id: 1, firstName: Gregory, lastName: House, licenseNumber: MN-88421, specialty: { id: 2, name: Diagnóstico clínico } }
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          $ref: "#/components/responses/DoctorNotFound"
+    patch:
+      tags: [Doctors]
+      summary: Update doctor
+      operationId: updateDoctor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DoctorUpdate"
+            examples:
+              specialty:
+                value: { specialtyId: 1 }
+      responses:
+        "200":
+          description: Doctor updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Doctor"
+              examples:
+                updated:
+                  value:
+                    data: { id: 1, firstName: Gregory, lastName: House, licenseNumber: MN-88421, specialty: { id: 1, name: Cardiología } }
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          $ref: "#/components/responses/DoctorNotFound"
+        "409":
+          $ref: "#/components/responses/LicenseNumberConflict"
+    delete:
+      tags: [Doctors]
+      summary: Delete doctor
+      operationId: deleteDoctor
+      responses:
+        "204":
+          description: Doctor deleted
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          $ref: "#/components/responses/DoctorNotFound"
+        "409":
+          $ref: "#/components/responses/DoctorHasAppointments"
+
+  /api/nurses:
+    get:
+      tags: [Nurses]
+      summary: List nurses
+      operationId: listNurses
+      responses:
+        "200":
+          description: Nurse collection
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Nurse"
+              examples:
+                nurses:
+                  value:
+                    data:
+                      - { id: 1, firstName: Nina, lastName: Foster, licenseNumber: RN-55421 }
+    post:
+      tags: [Nurses]
+      summary: Create nurse
+      operationId: createNurse
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NurseInput"
+            examples:
+              nina:
+                value: { firstName: Nina, lastName: Foster, licenseNumber: RN-55421 }
+      responses:
+        "201":
+          description: Nurse created
+          headers:
+            Location:
+              description: URL of the created nurse
+              schema:
+                type: string
+                examples: [/api/nurses/1]
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Nurse"
+              examples:
+                created:
+                  value:
+                    data: { id: 1, firstName: Nina, lastName: Foster, licenseNumber: RN-55421 }
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          $ref: "#/components/responses/LicenseNumberConflict"
+
+  /api/nurses/search:
+    get:
+      tags: [Nurses]
+      summary: Search nurses by first or last name
+      operationId: searchNurses
+      parameters:
+        - name: keywords
+          in: query
+          required: false
+          description: Case-insensitive first or last name fragment
+          schema:
+            type: string
+            examples: [foster]
+      responses:
+        "200":
+          description: Matching nurses
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Nurse"
+              examples:
+                matches:
+                  value:
+                    data:
+                      - { id: 1, firstName: Nina, lastName: Foster, licenseNumber: RN-55421 }
+
+  /api/nurses/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Nurses]
+      summary: Get nurse by id
+      operationId: getNurseById
+      responses:
+        "200":
+          description: Nurse detail
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Nurse"
+              examples:
+                nurse:
+                  value:
+                    data: { id: 1, firstName: Nina, lastName: Foster, licenseNumber: RN-55421 }
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          $ref: "#/components/responses/NurseNotFound"
+    patch:
+      tags: [Nurses]
+      summary: Update nurse
+      operationId: updateNurse
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NurseUpdate"
+            examples:
+              rename:
+                value: { firstName: Nina, lastName: Smith }
+      responses:
+        "200":
+          description: Nurse updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Nurse"
+              examples:
+                updated:
+                  value:
+                    data: { id: 1, firstName: Nina, lastName: Smith, licenseNumber: RN-55421 }
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          $ref: "#/components/responses/NurseNotFound"
+        "409":
+          $ref: "#/components/responses/LicenseNumberConflict"
+    delete:
+      tags: [Nurses]
+      summary: Delete nurse
+      operationId: deleteNurse
+      responses:
+        "204":
+          description: Nurse deleted
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          $ref: "#/components/responses/NurseNotFound"
+
+  /api/appointments:
+    get:
+      tags: [Appointments]
+      summary: List appointments
+      operationId: listAppointments
+      responses:
+        "200":
+          description: Appointment collection ordered by scheduled time
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Appointment"
+              examples:
+                appointments:
+                  value:
+                    data:
+                      - { id: 1, scheduledAt: "2026-11-20T14:30:00.000Z", durationMinutes: 30, reason: Control de presión arterial, status: SCHEDULED, cancelledAt: null, patient: { id: 1, firstName: Ada, lastName: Lovelace }, doctor: { id: 1, firstName: Gregory, lastName: House } }
+    post:
+      tags: [Appointments]
+      summary: Create appointment
+      operationId: createAppointment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AppointmentInput"
+            examples:
+              control:
+                value: { patientId: 1, doctorId: 1, scheduledAt: "2026-11-20T14:30:00.000Z", durationMinutes: 30, reason: Control de presión arterial }
+      responses:
+        "201":
+          description: Appointment created
+          headers:
+            Location:
+              description: URL of the created appointment
+              schema:
+                type: string
+                examples: [/api/appointments/1]
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Appointment"
+              examples:
+                created:
+                  value:
+                    data: { id: 1, scheduledAt: "2026-11-20T14:30:00.000Z", durationMinutes: 30, reason: Control de presión arterial, status: SCHEDULED, cancelledAt: null, patient: { id: 1, firstName: Ada, lastName: Lovelace }, doctor: { id: 1, firstName: Gregory, lastName: House } }
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          $ref: "#/components/responses/DoctorSlotConflict"
+
+  /api/appointments/search:
+    get:
+      tags: [Appointments]
+      summary: Search appointments by doctor, date or patient
+      operationId: searchAppointments
+      parameters:
+        - name: doctorId
+          in: query
+          required: false
+          description: Positive integer doctor id
+          schema:
+            type: integer
+            minimum: 1
+            examples: [1]
+        - name: date
+          in: query
+          required: false
+          description: UTC day in YYYY-MM-DD format; matched as a half-open range
+          schema:
+            type: string
+            format: date
+            examples: ["2026-11-20"]
+        - name: documentNumber
+          in: query
+          required: false
+          description: Exact patient document number
+          schema:
+            type: string
+            pattern: '^[0-9]{7,10}$'
+            examples: ["30111222"]
+        - name: patientName
+          in: query
+          required: false
+          description: Case-insensitive patient first or last name fragment
+          schema:
+            type: string
+            minLength: 1
+            examples: [lovelace]
+      responses:
+        "200":
+          description: Matching appointments ordered by scheduled time
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Appointment"
+              examples:
+                matches:
+                  value:
+                    data:
+                      - { id: 1, scheduledAt: "2026-11-20T14:30:00.000Z", durationMinutes: 30, reason: Control de presión arterial, status: SCHEDULED, cancelledAt: null, patient: { id: 1, firstName: Ada, lastName: Lovelace }, doctor: { id: 1, firstName: Gregory, lastName: House } }
+        "400":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/appointments/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Appointments]
+      summary: Get appointment by id
+      operationId: getAppointmentById
+      responses:
+        "200":
+          description: Appointment detail
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Appointment"
+              examples:
+                appointment:
+                  value:
+                    data: { id: 1, scheduledAt: "2026-11-20T14:30:00.000Z", durationMinutes: 30, reason: Control de presión arterial, status: SCHEDULED, cancelledAt: null, patient: { id: 1, firstName: Ada, lastName: Lovelace }, doctor: { id: 1, firstName: Gregory, lastName: House } }
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          $ref: "#/components/responses/AppointmentNotFound"
+    patch:
+      tags: [Appointments]
+      summary: Update or cancel appointment
+      operationId: updateAppointment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AppointmentUpdate"
+            examples:
+              cancel:
+                value: { status: CANCELLED }
+      responses:
+        "200":
+          description: Appointment updated; the server manages cancelledAt
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Appointment"
+              examples:
+                cancelled:
+                  value:
+                    data: { id: 1, scheduledAt: "2026-11-20T14:30:00.000Z", durationMinutes: 30, reason: Control de presión arterial, status: CANCELLED, cancelledAt: "2026-11-21T12:00:00.000Z", patient: { id: 1, firstName: Ada, lastName: Lovelace }, doctor: { id: 1, firstName: Gregory, lastName: House } }
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          $ref: "#/components/responses/AppointmentNotFound"
+        "409":
+          $ref: "#/components/responses/AppointmentUpdateConflict"
+    delete:
+      tags: [Appointments]
+      summary: Delete appointment
+      operationId: deleteAppointment
+      responses:
+        "204":
+          description: Appointment deleted
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          $ref: "#/components/responses/AppointmentNotFound"
+
+components:
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      description: Positive integer resource id
+      schema:
+        type: integer
+        minimum: 1
+        examples: [1]
+
+  responses:
+    ValidationError:
+      description: Invalid request, id or query parameters
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            invalid:
+              value:
+                error:
+                  code: VALIDATION_ERROR
+                  message: Invalid request body
+                  details: [name is required]
+            invalidReference:
+              value: { error: { code: INVALID_REFERENCE, message: Referenced resource does not exist } }
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            missing:
+              value:
+                error:
+                  code: USER_NOT_FOUND
+                  message: User not found
+    DuplicateConflict:
+      description: A unique value is already registered
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            duplicate:
+              value:
+                error:
+                  code: EMAIL_TAKEN
+                  message: Email is already registered
+
+    DocumentNumberConflict:
+      description: Document number is already registered
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            duplicate:
+              value: { error: { code: DOCUMENT_NUMBER_TAKEN, message: Document number is already registered } }
+    PatientNotFound:
+      description: Patient not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            missing:
+              value: { error: { code: PATIENT_NOT_FOUND, message: Patient not found } }
+    SpecialtyNotFound:
+      description: Specialty not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            missing:
+              value: { error: { code: SPECIALTY_NOT_FOUND, message: Specialty not found } }
+    PatientHasAppointments:
+      description: Patient has appointments and cannot be deleted
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            inUse:
+              value: { error: { code: PATIENT_HAS_APPOINTMENTS, message: Patient has appointments and cannot be deleted } }
+
+    LicenseNumberConflict:
+      description: License number is already registered
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            duplicate:
+              value: { error: { code: LICENSE_NUMBER_TAKEN, message: License number is already registered } }
+    DoctorNotFound:
+      description: Doctor not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            missing:
+              value: { error: { code: DOCTOR_NOT_FOUND, message: Doctor not found } }
+    DoctorHasAppointments:
+      description: Doctor has appointments and cannot be deleted
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            inUse:
+              value: { error: { code: DOCTOR_HAS_APPOINTMENTS, message: Doctor has appointments and cannot be deleted } }
+
+    NurseNotFound:
+      description: Nurse not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            missing:
+              value: { error: { code: NURSE_NOT_FOUND, message: Nurse not found } }
+
+    DoctorSlotConflict:
+      description: Doctor already has an appointment at that time
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            occupied:
+              value: { error: { code: DOCTOR_SLOT_TAKEN, message: Doctor already has an appointment at that time } }
+    AppointmentNotFound:
+      description: Appointment not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            missing:
+              value: { error: { code: APPOINTMENT_NOT_FOUND, message: Appointment not found } }
+    AppointmentUpdateConflict:
+      description: Appointment slot or cancellation conflict
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            occupied:
+              value: { error: { code: DOCTOR_SLOT_TAKEN, message: Doctor already has an appointment at that time } }
+            alreadyCancelled:
+              value: { error: { code: APPOINTMENT_ALREADY_CANCELLED, message: Appointment is already cancelled } }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              examples: [VALIDATION_ERROR]
+            message:
+              type: string
+              examples: [Invalid request body]
+            details:
+              type: array
+              items:
+                type: string
+              examples: [[name is required]]
+      examples:
+        - error:
+            code: VALIDATION_ERROR
+            message: Invalid request body
+            details: [name is required]
+
+    User:
+      type: object
+      required: [id, name, email, role]
+      properties:
+        id:
+          type: integer
+          examples: [1]
+        name:
+          type: string
+          examples: [Ada Lovelace]
+        email:
+          type: string
+          format: email
+          examples: [ada@example.com]
+        role:
+          type: string
+          enum: [ROLE_USER, ROLE_ADMIN]
+          examples: [ROLE_USER]
+      examples:
+        - id: 1
+          name: Ada Lovelace
+          email: ada@example.com
+          role: ROLE_USER
+
+    UserInput:
+      type: object
+      required: [name, email, password]
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 120
+          examples: [Ada Lovelace]
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          examples: [ada@example.com]
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 72
+          writeOnly: true
+          examples: [password123]
+      examples:
+        - name: Ada Lovelace
+          email: ada@example.com
+          password: password123
+
+    UserUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 120
+          examples: [Ada King]
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          examples: [ada.king@example.com]
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 72
+          writeOnly: true
+          examples: [newpassword123]
+      examples:
+        - name: Ada King
+
+    Patient:
+      type: object
+      required: [id, firstName, lastName, documentNumber, birthDate]
+      properties:
+        id: { type: integer, examples: [1] }
+        firstName: { type: string, examples: [Ada] }
+        lastName: { type: string, examples: [Lovelace] }
+        documentNumber: { type: string, examples: ["30111222"] }
+        birthDate: { type: string, format: date, examples: ["1985-12-10"] }
+      examples:
+        - { id: 1, firstName: Ada, lastName: Lovelace, documentNumber: "30111222", birthDate: "1985-12-10" }
+
+    PatientInput:
+      type: object
+      required: [firstName, lastName, documentNumber, birthDate]
+      properties:
+        firstName: { type: string, minLength: 2, maxLength: 120, examples: [Ada] }
+        lastName: { type: string, minLength: 2, maxLength: 120, examples: [Lovelace] }
+        documentNumber: { type: string, pattern: '^[0-9]{7,10}$', examples: ["30111222"] }
+        birthDate: { type: string, format: date, examples: ["1985-12-10"] }
+      examples:
+        - { firstName: Ada, lastName: Lovelace, documentNumber: "30111222", birthDate: "1985-12-10" }
+
+    PatientUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        firstName: { type: string, minLength: 2, maxLength: 120, examples: [Ada] }
+        lastName: { type: string, minLength: 2, maxLength: 120, examples: [King] }
+        documentNumber: { type: string, pattern: '^[0-9]{7,10}$', examples: ["30111222"] }
+        birthDate: { type: string, format: date, examples: ["1985-12-10"] }
+      examples:
+        - { firstName: Ada, lastName: King }
+
+    Specialty:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer, examples: [1] }
+        name: { type: string, minLength: 3, maxLength: 80, examples: [Cardiología] }
+      examples:
+        - { id: 1, name: Cardiología }
+
+    Doctor:
+      type: object
+      required: [id, firstName, lastName, licenseNumber, specialty]
+      properties:
+        id: { type: integer, examples: [1] }
+        firstName: { type: string, examples: [Gregory] }
+        lastName: { type: string, examples: [House] }
+        licenseNumber: { type: string, examples: [MN-88421] }
+        specialty:
+          $ref: "#/components/schemas/Specialty"
+      examples:
+        - { id: 1, firstName: Gregory, lastName: House, licenseNumber: MN-88421, specialty: { id: 2, name: Diagnóstico clínico } }
+
+    DoctorInput:
+      type: object
+      required: [firstName, lastName, licenseNumber, specialtyId]
+      properties:
+        firstName: { type: string, minLength: 2, maxLength: 120, examples: [Gregory] }
+        lastName: { type: string, minLength: 2, maxLength: 120, examples: [House] }
+        licenseNumber: { type: string, minLength: 4, maxLength: 20, examples: [MN-88421] }
+        specialtyId: { type: integer, minimum: 1, examples: [2] }
+      examples:
+        - { firstName: Gregory, lastName: House, licenseNumber: MN-88421, specialtyId: 2 }
+
+    DoctorUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        firstName: { type: string, minLength: 2, maxLength: 120, examples: [Gregory] }
+        lastName: { type: string, minLength: 2, maxLength: 120, examples: [House] }
+        licenseNumber: { type: string, minLength: 4, maxLength: 20, examples: [MN-88421] }
+        specialtyId: { type: integer, minimum: 1, examples: [1] }
+      examples:
+        - { specialtyId: 1 }
+
+    Nurse:
+      type: object
+      required: [id, firstName, lastName, licenseNumber]
+      properties:
+        id: { type: integer, examples: [1] }
+        firstName: { type: string, examples: [Nina] }
+        lastName: { type: string, examples: [Foster] }
+        licenseNumber: { type: string, examples: [RN-55421] }
+      examples:
+        - { id: 1, firstName: Nina, lastName: Foster, licenseNumber: RN-55421 }
+
+    NurseInput:
+      type: object
+      required: [firstName, lastName, licenseNumber]
+      properties:
+        firstName: { type: string, minLength: 2, maxLength: 120, examples: [Nina] }
+        lastName: { type: string, minLength: 2, maxLength: 120, examples: [Foster] }
+        licenseNumber: { type: string, minLength: 4, maxLength: 20, examples: [RN-55421] }
+      examples:
+        - { firstName: Nina, lastName: Foster, licenseNumber: RN-55421 }
+
+    NurseUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        firstName: { type: string, minLength: 2, maxLength: 120, examples: [Nina] }
+        lastName: { type: string, minLength: 2, maxLength: 120, examples: [Smith] }
+        licenseNumber: { type: string, minLength: 4, maxLength: 20, examples: [RN-55421] }
+      examples:
+        - { firstName: Nina, lastName: Smith }
+
+    AppointmentStatus:
+      type: string
+      enum: [SCHEDULED, CANCELLED, COMPLETED, NO_SHOW]
+      examples: [SCHEDULED]
+
+    AppointmentParty:
+      type: object
+      required: [id, firstName, lastName]
+      properties:
+        id: { type: integer, examples: [1] }
+        firstName: { type: string, examples: [Ada] }
+        lastName: { type: string, examples: [Lovelace] }
+      examples:
+        - { id: 1, firstName: Ada, lastName: Lovelace }
+
+    Appointment:
+      type: object
+      required: [id, scheduledAt, durationMinutes, reason, status, cancelledAt, patient, doctor]
+      properties:
+        id: { type: integer, examples: [1] }
+        scheduledAt: { type: string, format: date-time, examples: ["2026-11-20T14:30:00.000Z"] }
+        durationMinutes: { type: integer, minimum: 5, maximum: 240, examples: [30] }
+        reason: { type: [string, "null"], examples: [Control de presión arterial] }
+        status:
+          $ref: "#/components/schemas/AppointmentStatus"
+        cancelledAt: { type: [string, "null"], format: date-time, examples: [null] }
+        patient:
+          $ref: "#/components/schemas/AppointmentParty"
+        doctor:
+          $ref: "#/components/schemas/AppointmentParty"
+      examples:
+        - { id: 1, scheduledAt: "2026-11-20T14:30:00.000Z", durationMinutes: 30, reason: Control de presión arterial, status: SCHEDULED, cancelledAt: null, patient: { id: 1, firstName: Ada, lastName: Lovelace }, doctor: { id: 1, firstName: Gregory, lastName: House } }
+
+    AppointmentInput:
+      type: object
+      required: [patientId, doctorId, scheduledAt]
+      properties:
+        patientId: { type: integer, minimum: 1, examples: [1] }
+        doctorId: { type: integer, minimum: 1, examples: [1] }
+        scheduledAt: { type: string, format: date-time, examples: ["2026-11-20T14:30:00.000Z"] }
+        durationMinutes: { type: integer, minimum: 5, maximum: 240, default: 30, examples: [30] }
+        reason: { type: [string, "null"], minLength: 3, maxLength: 255, examples: [Control de presión arterial] }
+      examples:
+        - { patientId: 1, doctorId: 1, scheduledAt: "2026-11-20T14:30:00.000Z", durationMinutes: 30, reason: Control de presión arterial }
+
+    AppointmentUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        patientId: { type: integer, minimum: 1, examples: [1] }
+        doctorId: { type: integer, minimum: 1, examples: [1] }
+        scheduledAt: { type: string, format: date-time, examples: ["2026-11-20T14:30:00.000Z"] }
+        durationMinutes: { type: integer, minimum: 5, maximum: 240, examples: [45] }
+        reason: { type: [string, "null"], minLength: 3, maxLength: 255, examples: [Control actualizado] }
+        status:
+          $ref: "#/components/schemas/AppointmentStatus"
+      examples:
+        - { status: CANCELLED }
