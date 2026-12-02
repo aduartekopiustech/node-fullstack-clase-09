@@ -22,6 +22,18 @@ Esta guía reúne los pasos operativos para levantar **Hospital API** desde cero
 
    Definir la misma contraseña local de PostgreSQL en `DB_PASSWORD` dentro de `.env` y `.env.test` antes de iniciar el contenedor por primera vez.
 
+   Definir también `JWT_SECRET` en `.env` y en `.env.test` con un valor aleatorio **distinto** en cada archivo (mínimo 32 caracteres). Para generar uno:
+
+   ```bash
+   node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
+   ```
+
+   Sin `JWT_SECRET` (o con menos de 32 caracteres) el servidor no arranca y termina con código `1`:
+
+   ```text
+   Failed to start server: Missing required environment variable: JWT_SECRET
+   ```
+
 2. **Instalar dependencias, levantar PostgreSQL, inicializar la base y arrancar el servidor**:
 
    ```bash
@@ -80,6 +92,7 @@ Los archivos `.env` y `.env.test` están ignorados en `.gitignore`. En el reposi
 | `DB_NAME`     | Sí        | `hospitaldb`             | `hospital_test`               | Base de datos objetivo (desarrollo vs. tests)       |
 | `DB_USER`     | Sí        | `postgres`               | `postgres`                    | Usuario de PostgreSQL                               |
 | `DB_PASSWORD` | Sí        | `change_me`              | `change_me`                   | Contraseña local del contenedor PostgreSQL          |
+| `JWT_SECRET`  | Sí        | `change_me_dev_jwt_secret_at_least_32_chars` | `change_me_test_jwt_secret_at_least_32_chars` | Secreto HS256 con el que se firman los Access Token (mínimo 32 caracteres). Generarlo con `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"`; distinto en cada entorno y nunca versionado |
 | `DB_HOST`     | No        | `127.0.0.1`              | `127.0.0.1`                   | Host de conexión (`127.0.0.1` por defecto)          |
 | `DB_PORT`     | No        | `5432`                   | `5432`                        | Puerto expuesto por Docker (`5432` por defecto)     |
 | `DB_LOGGING`  | No        | `false`                  | `false`                       | Imprime las consultas SQL de Sequelize si es `true` |
@@ -172,7 +185,7 @@ Resultado esperado: **68 requests** y **68 assertions** con `0` fallos, dejando 
 
 ## 6. Guía para ejecutar los tests automatizados (`npm test`)
 
-La suite automatizada utiliza `node:test` y `supertest` montando `createApp()` en memoria: **no abre el puerto `3000` ni requiere tener `npm run dev` encendido**. Solo necesita el contenedor PostgreSQL arriba y el archivo `.env.test`.
+La suite automatizada utiliza `node:test` y `supertest` montando `createApp()` en memoria: **no abre el puerto `3000` ni requiere tener `npm run dev` encendido**. Solo necesita el contenedor PostgreSQL arriba y el archivo `.env.test` (con `DB_NAME=hospital_test` y `JWT_SECRET`).
 
 ### Ejecutar toda la suite
 
@@ -192,8 +205,9 @@ node --env-file=.env.test --test --test-concurrency=1 test/appointments.test.js
 - **Protección de la base de desarrollo**: `assertTestDatabase()` en `test/setup.js` exige `DB_NAME === "hospital_test"` antes de ejecutar `sync({ force: true })` o `TRUNCATE`. Si `.env.test` falta o `DB_NAME` apunta a `hospitaldb`, la corrida aborta con código distinto de `0` sin tocar los datos de desarrollo.
 - **Repetibilidad e independencia de orden**: `--test-concurrency=1` evita colisiones entre archivos y `beforeEach(resetTables)` ejecuta `TRUNCATE TABLE ... RESTART IDENTITY CASCADE` antes de cada caso.
 - **Cierre limpio**: `after(closeDatabase)` limpia las tablas y cierra el pool con `sequelize.close()`, terminando el proceso sin conexiones abiertas.
-- **Alcance (`81` tests en `10` archivos)**:
+- **Alcance (`89` tests en `11` archivos)**:
   - `test/health-users.test.js`: `GET /api/health` y regresión completa de `users`.
+  - `test/auth-login.test.js`: `POST /api/auth/login` con `200 { data: { accessToken, tokenType, expiresIn } }`, claims del JWT (`sub`, `role`, `iss`, `aud`, `iat`, `exp`, `exp - iat = 900`) sin datos sensibles, el mismo `401 INVALID_CREDENTIALS` para email inexistente, contraseña incorrecta y usuario inactivo, `password` ausente en respuestas y logs, `400` por campos faltantes y fallo rápido del servidor sin `JWT_SECRET`.
   - `test/users-roles.test.js`: roles `ADMIN` / `DOCTOR` / `RECEPTIONIST` en alta y en `PATCH /api/users/:id/role`, rechazo `400` de roles viejos o ausentes, `403 FORBIDDEN` y `is_active = true` sin exponerse.
   - `test/seed.test.js`: usuarios de prueba con hash bcrypt (`$2b$12$`) e idempotencia de `scripts/seed.js`.
   - `test/native-enums.test.js`: creación de `user_role`, fallo rápido ante valores viejos y recreación con `reset: true`.
@@ -214,7 +228,8 @@ node --env-file=.env.test --test --test-concurrency=1 test/appointments.test.js
 - [ ] `http://localhost:3000/docs` renderiza Swagger UI con las 33 operaciones y `/openapi.yaml` sirve el contrato.
 - [ ] `npx @redocly/cli lint docs/openapi.yaml` finaliza sin errores.
 - [ ] `npx newman run docs/postman/Hospital-API.postman_collection.json -e docs/postman/Local.postman_environment.json` pasa las 68 solicitudes sin fallos.
-- [ ] `npm test` pasa los 81 tests contra `hospital_test` con código de salida `0`.
+- [ ] `.env` y `.env.test` definen `JWT_SECRET` (distintos entre sí, mínimo 32 caracteres).
+- [ ] `npm test` pasa los 89 tests contra `hospital_test` con código de salida `0`.
 - [ ] `Ctrl + C` detiene el servidor y cierra el pool de conexiones limpiamente.
 
 <sub>[⬅ Volver al README principal](../README.md)</sub>
