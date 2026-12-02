@@ -31,7 +31,7 @@ Classic layered flow, one file per resource per layer: **Route → Middleware �
 - `src/config/database.js` holds the single `sequelize` instance with `define: { underscored: true, timestamps: true }`: JS attributes are camelCase, columns are snake_case.
 - Models never see `req`/`res`; DTOs never import Sequelize; controllers translate HTTP ↔ data.
 - Route order matters: `/search` is declared **before** `/:id`, otherwise it hits the id validator and returns `INVALID_ID`.
-- `requireRole` reads the role from the `x-user-role` header. It is a teaching stub, not real auth.
+- `authenticate` (`src/middlewares/auth.middleware.js`) requires `Authorization: Bearer <token>` and verifies the JWT with `verifyAccessToken` (`src/utils/jwt.js`: pinned `HS256`, `iss`, `aud`), leaving the claims in `req.auth`; `authorize(...roles)` checks `req.auth.role`. Missing/non-`Bearer` header → `401 UNAUTHENTICATED`, bad token → `401 INVALID_TOKEN`, wrong role → `403 FORBIDDEN`. The `x-user-role` header grants nothing. Only `PATCH /api/users/:id/role` is guarded so far; the other resources are issue #5.
 
 ### Conventions that are easy to break
 

@@ -7,6 +7,7 @@ import {
   prepareDatabase,
   request,
   resetTables,
+  tokenFor,
 } from "./setup.js";
 
 const USER_KEYS = ["id", "name", "email", "role"];
@@ -58,10 +59,11 @@ describe("User roles (issue #1)", () => {
 
   it("PATCH /api/users/:id/role assigns a new role", async () => {
     const user = await createUser();
+    const token = await tokenFor("ADMIN");
 
     const res = await request
       .patch(`/api/users/${user.id}/role`)
-      .set("x-user-role", "ADMIN")
+      .set("Authorization", `Bearer ${token}`)
       .send({ role: "DOCTOR" });
 
     assert.equal(res.status, 200);
@@ -71,10 +73,11 @@ describe("User roles (issue #1)", () => {
 
   it("PATCH /api/users/:id/role rejects an old role value with 400 and keeps the role", async () => {
     const user = await createUser({ role: "DOCTOR" });
+    const token = await tokenFor("ADMIN");
 
     const res = await request
       .patch(`/api/users/${user.id}/role`)
-      .set("x-user-role", "ADMIN")
+      .set("Authorization", `Bearer ${token}`)
       .send({ role: "ROLE_ADMIN" });
 
     assert.equal(res.status, 400);
@@ -85,10 +88,11 @@ describe("User roles (issue #1)", () => {
 
   it("PATCH /api/users/:id/role still returns 403 FORBIDDEN without the admin role", async () => {
     const user = await createUser({ role: "DOCTOR" });
+    const token = await tokenFor("DOCTOR");
 
     const res = await request
       .patch(`/api/users/${user.id}/role`)
-      .set("x-user-role", "DOCTOR")
+      .set("Authorization", `Bearer ${token}`)
       .send({ role: "ADMIN" });
 
     assert.equal(res.status, 403);
