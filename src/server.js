@@ -1,10 +1,14 @@
 import "dotenv/config";
 import { createApp } from "./app.js";
 import { connectDatabase, sequelize } from "./config/database.js";
+import { requiredJwtSecret } from "./config/env.js";
 
 const port = Number(process.env.PORT ?? 3000);
 
 const main = async () => {
+  // Sin JWT_SECRET no se pueden firmar tokens: falla antes de conectar.
+  requiredJwtSecret();
+
   await connectDatabase();
 
   const app = createApp();

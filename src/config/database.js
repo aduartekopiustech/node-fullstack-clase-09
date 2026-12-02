@@ -1,15 +1,6 @@
 import "dotenv/config";
 import { Sequelize } from "sequelize";
-
-const required = (name) => {
-  const value = process.env[name];
-
-  if (!value) {
-    throw new Error(`Missing required environment variable: ${name}`);
-  }
-
-  return value;
-};
+import { required } from "./env.js";
 
 export const sequelize = new Sequelize({
   dialect: "postgres",
