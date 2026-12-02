@@ -1,7 +1,6 @@
 import bcrypt from "bcrypt";
 import { User } from "../models/index.js";
 import { AppError } from "../errors/app-error.js";
-import { hashPassword } from "../utils/password.js";
 import { ACCESS_TOKEN_EXPIRES_IN, issueAccessToken } from "../utils/jwt.js";
 
 // Un solo error para "no existe", "password incorrecta" y "usuario inactivo":
@@ -12,12 +11,13 @@ const invalidCredentials = () =>
     code: "INVALID_CREDENTIALS",
   });
 
-// Hash ficticio con el mismo costo que los reales. Si el email no existe,
-// igual se ejecuta un bcrypt.compare contra él para que la respuesta tarde
-// lo mismo y el tiempo no delate qué emails están registrados.
-let dummyHash;
-const getDummyHash = () =>
-  (dummyHash ??= hashPassword("timing-attack-dummy-password"));
+// Hash ficticio con el mismo costo (12) que los reales. Si el email no
+// existe, igual se ejecuta un bcrypt.compare contra él para que la respuesta
+// tarde lo mismo y el tiempo no delate qué emails están registrados.
+// Es una constante (hash de un valor aleatorio descartado): calcularlo en el
+// primer request agregaría un hash extra justo en ese intento.
+const DUMMY_HASH =
+  "$2b$12$ljRCjMb6yYO1XJhHHYmcau57HMh31w0lyS.c20.ds.pyO6iEh9vAS";
 
 export const login = async (req, res) => {
   const { email, password } = req.dto;
@@ -26,7 +26,7 @@ export const login = async (req, res) => {
 
   const passwordMatches = await bcrypt.compare(
     password,
-    user ? user.password : await getDummyHash(),
+    user ? user.password : DUMMY_HASH,
   );
 
   // isActive se revisa después del compare: un usuario inactivo tarda lo
