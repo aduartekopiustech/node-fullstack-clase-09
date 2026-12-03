@@ -1,6 +1,7 @@
 import bcrypt from "bcrypt";
 import { User } from "../models/index.js";
 import { AppError } from "../errors/app-error.js";
+import { toUserResponse } from "../dtos/user.dto.js";
 import { ACCESS_TOKEN_EXPIRES_IN, issueAccessToken } from "../utils/jwt.js";
 
 // Un solo error para "no existe", "password incorrecta" y "usuario inactivo":
@@ -42,4 +43,37 @@ export const login = async (req, res) => {
       expiresIn: ACCESS_TOKEN_EXPIRES_IN,
     },
   });
+};
+
+// Límite de la columna users.id (INTEGER de PostgreSQL). Un `sub` fuera de
+// rango haría fallar la consulta con un 500 en lugar de un 401.
+const MAX_USER_ID = 2147483647;
+
+// Mismo cuerpo para "no existe", "inactivo" y "sub inválido": el token es
+// auténtico pero ya no representa a un usuario habilitado (README §5).
+const userNoLongerActive = () =>
+  new AppError("Authenticated user no longer active", {
+    status: 401,
+    code: "UNAUTHENTICATED",
+  });
+
+/**
+ * GET /api/auth/me: perfil vigente del usuario del token.
+ * El JWT solo trae `sub` y `role`; nombre, email y rol se leen frescos de
+ * la base, así un cambio de rol o una baja se reflejan sin reemitir el token.
+ */
+export const me = async (req, res) => {
+  const userId = Number(req.auth.sub);
+
+  if (!Number.isInteger(userId) || userId <= 0 || userId > MAX_USER_ID) {
+    throw userNoLongerActive();
+  }
+
+  const user = await User.findByPk(userId);
+
+  if (!user || !user.isActive) {
+    throw userNoLongerActive();
+  }
+
+  res.json({ data: toUserResponse(user) });
 };
