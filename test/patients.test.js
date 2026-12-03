@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
 import {
+  asAdmin,
   closeDatabase,
   createPatient,
   prepareDatabase,
-  request,
   resetTables,
 } from "./setup.js";
 
@@ -22,7 +22,7 @@ after(closeDatabase);
 
 describe("Patients API", () => {
   it("POST /api/patients creates patient with Location header and clean DTO shape", async () => {
-    const res = await request.post("/api/patients").send({
+    const res = await asAdmin.post("/api/patients").send({
       firstName: "Maria",
       lastName: "Perez",
       documentNumber: "31234567",
@@ -41,7 +41,7 @@ describe("Patients API", () => {
   it("POST /api/patients rejects duplicate documentNumber with 409 DOCUMENT_NUMBER_TAKEN", async () => {
     await createPatient({ documentNumber: "35111222" });
 
-    const res = await request.post("/api/patients").send({
+    const res = await asAdmin.post("/api/patients").send({
       firstName: "Carlos",
       lastName: "Ruiz",
       documentNumber: "35111222",
@@ -53,7 +53,7 @@ describe("Patients API", () => {
   });
 
   it("POST /api/patients rejects incomplete body with 400 VALIDATION_ERROR and details", async () => {
-    const res = await request.post("/api/patients").send({
+    const res = await asAdmin.post("/api/patients").send({
       firstName: "Maria",
     });
 
@@ -64,7 +64,7 @@ describe("Patients API", () => {
   });
 
   it("POST /api/patients rejects unknown fields with 400 VALIDATION_ERROR", async () => {
-    const res = await request.post("/api/patients").send({
+    const res = await asAdmin.post("/api/patients").send({
       firstName: "Maria",
       lastName: "Perez",
       documentNumber: "32234567",
@@ -80,7 +80,7 @@ describe("Patients API", () => {
     const first = await createPatient({ firstName: "Ana" });
     const second = await createPatient({ firstName: "Bruno" });
 
-    const res = await request.get("/api/patients");
+    const res = await asAdmin.get("/api/patients");
 
     assert.equal(res.status, 200);
     assert.deepEqual(
@@ -92,7 +92,7 @@ describe("Patients API", () => {
   it("GET /api/patients/:id returns existing patient", async () => {
     const patient = await createPatient();
 
-    const res = await request.get(`/api/patients/${patient.id}`);
+    const res = await asAdmin.get(`/api/patients/${patient.id}`);
 
     assert.equal(res.status, 200);
     assert.deepEqual(Object.keys(res.body.data), PATIENT_KEYS);
@@ -100,14 +100,14 @@ describe("Patients API", () => {
   });
 
   it("GET /api/patients/:id returns 404 PATIENT_NOT_FOUND when missing", async () => {
-    const res = await request.get("/api/patients/999999");
+    const res = await asAdmin.get("/api/patients/999999");
 
     assert.equal(res.status, 404);
     assert.equal(res.body.error.code, "PATIENT_NOT_FOUND");
   });
 
   it("GET /api/patients/abc returns 400 INVALID_ID", async () => {
-    const res = await request.get("/api/patients/abc");
+    const res = await asAdmin.get("/api/patients/abc");
 
     assert.equal(res.status, 400);
     assert.equal(res.body.error.code, "INVALID_ID");
@@ -125,7 +125,7 @@ describe("Patients API", () => {
       birthDate: "1991-04-12",
     });
 
-    const res = await request
+    const res = await asAdmin
       .patch(`/api/patients/${patient.id}`)
       .send({ firstName: "Laura Elena" });
 
@@ -142,7 +142,7 @@ describe("Patients API", () => {
   it("PATCH /api/patients/:id rejects empty body with 400 VALIDATION_ERROR", async () => {
     const patient = await createPatient();
 
-    const res = await request.patch(`/api/patients/${patient.id}`).send({});
+    const res = await asAdmin.patch(`/api/patients/${patient.id}`).send({});
 
     assert.equal(res.status, 400);
     assert.equal(res.body.error.code, "VALIDATION_ERROR");
@@ -151,10 +151,10 @@ describe("Patients API", () => {
   it("DELETE /api/patients/:id returns 204 and subsequent GET returns 404", async () => {
     const patient = await createPatient();
 
-    const delRes = await request.delete(`/api/patients/${patient.id}`);
+    const delRes = await asAdmin.delete(`/api/patients/${patient.id}`);
     assert.equal(delRes.status, 204);
 
-    const getRes = await request.get(`/api/patients/${patient.id}`);
+    const getRes = await asAdmin.get(`/api/patients/${patient.id}`);
     assert.equal(getRes.status, 404);
     assert.equal(getRes.body.error.code, "PATIENT_NOT_FOUND");
   });

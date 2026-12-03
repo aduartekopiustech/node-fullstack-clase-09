@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
 import {
+  asAdmin,
   badTokens,
   closeDatabase,
   createUser,
@@ -34,9 +35,9 @@ const createTarget = () => createUser({ role: "DOCTOR" });
 const patchRole = (id, headers = {}) =>
   request.patch(`/api/users/${id}/role`).set(headers).send({ role: "ADMIN" });
 
-// GET /api/users/:id sigue siendo público hasta el issue #5.
+// Desde el issue #5 leer usuarios exige token ADMIN.
 const storedRole = async (id) => {
-  const res = await request.get(`/api/users/${id}`);
+  const res = await asAdmin.get(`/api/users/${id}`);
   assert.equal(res.status, 200);
   return res.body.data.role;
 };

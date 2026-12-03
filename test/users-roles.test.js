@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { User } from "../src/models/index.js";
 import {
+  asAdmin,
   closeDatabase,
   createUser,
   prepareDatabase,
@@ -24,14 +25,14 @@ const newUser = (overrides = {}) => ({
 });
 
 const countUsers = async () => {
-  const res = await request.get("/api/users");
+  const res = await asAdmin.get("/api/users");
   return res.body.data.length;
 };
 
 describe("User roles (issue #1)", () => {
   for (const role of ["ADMIN", "DOCTOR", "RECEPTIONIST"]) {
     it(`POST /api/users accepts role ${role}`, async () => {
-      const res = await request.post("/api/users").send(newUser({ role }));
+      const res = await asAdmin.post("/api/users").send(newUser({ role }));
 
       assert.equal(res.status, 201);
       assert.deepEqual(Object.keys(res.body.data), USER_KEYS);
@@ -41,7 +42,7 @@ describe("User roles (issue #1)", () => {
 
   for (const role of ["ROLE_ADMIN", "ROLE_USER", "admin", ""]) {
     it(`POST /api/users rejects role ${JSON.stringify(role)} with 400 and creates nothing`, async () => {
-      const res = await request.post("/api/users").send(newUser({ role }));
+      const res = await asAdmin.post("/api/users").send(newUser({ role }));
 
       assert.equal(res.status, 400);
       assert.equal(res.body.error.code, "VALIDATION_ERROR");
@@ -50,7 +51,7 @@ describe("User roles (issue #1)", () => {
   }
 
   it("POST /api/users without role returns 400 VALIDATION_ERROR and creates nothing", async () => {
-    const res = await request.post("/api/users").send(newUser());
+    const res = await asAdmin.post("/api/users").send(newUser());
 
     assert.equal(res.status, 400);
     assert.equal(res.body.error.code, "VALIDATION_ERROR");
@@ -82,7 +83,7 @@ describe("User roles (issue #1)", () => {
 
     assert.equal(res.status, 400);
     assert.equal(res.body.error.code, "VALIDATION_ERROR");
-    const check = await request.get(`/api/users/${user.id}`);
+    const check = await asAdmin.get(`/api/users/${user.id}`);
     assert.equal(check.body.data.role, "DOCTOR");
   });
 
@@ -99,7 +100,7 @@ describe("User roles (issue #1)", () => {
     assert.deepEqual(res.body, {
       error: { code: "FORBIDDEN", message: "Insufficient permissions" },
     });
-    const check = await request.get(`/api/users/${user.id}`);
+    const check = await asAdmin.get(`/api/users/${user.id}`);
     assert.equal(check.body.data.role, "DOCTOR");
   });
 });
@@ -117,7 +118,7 @@ describe("User active flag (issue #1)", () => {
     );
     assert.equal(rows[0].is_active, true);
 
-    const res = await request.get(`/api/users/${created.id}`);
+    const res = await asAdmin.get(`/api/users/${created.id}`);
     assert.deepEqual(Object.keys(res.body.data), USER_KEYS);
   });
 });

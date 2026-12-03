@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { after, before, describe, it } from "node:test";
 import bcrypt from "bcrypt";
 import { User } from "../src/models/index.js";
-import { closeDatabase, prepareDatabase, request } from "./setup.js";
+import { asAdmin, closeDatabase, prepareDatabase } from "./setup.js";
 
 const run = promisify(execFile);
 const seedScript = fileURLToPath(new URL("../scripts/seed.js", import.meta.url));
@@ -31,7 +31,7 @@ describe("scripts/seed.js (issue #1)", () => {
   it("creates one test user per role with a bcrypt-hashed password", async () => {
     await runSeed();
 
-    const res = await request.get("/api/users");
+    const res = await asAdmin.get("/api/users");
     const byEmail = Object.fromEntries(res.body.data.map((u) => [u.email, u]));
 
     for (const seed of SEED_USERS) {
@@ -49,8 +49,8 @@ describe("scripts/seed.js (issue #1)", () => {
   it("is idempotent: running it again does not duplicate users or specialties", async () => {
     await runSeed();
 
-    const users = await request.get("/api/users");
-    const specialties = await request.get("/api/specialties");
+    const users = await asAdmin.get("/api/users");
+    const specialties = await asAdmin.get("/api/specialties");
 
     assert.equal(users.body.data.length, SEED_USERS.length);
     assert.equal(specialties.body.data.length, 5);
