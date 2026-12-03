@@ -20,6 +20,35 @@ const nextSeq = () => ++sequence;
 export const request = supertest(createApp());
 
 /**
+ * Access Token válido (mismo secreto, alg, iss y aud que el login) para el
+ * rol pedido, SIN crear una fila en users. authenticate solo verifica la
+ * firma y los claims, así que alcanza para los recursos protegidos y no
+ * altera conteos ni listados de /api/users. Para /api/auth/me (que sí busca
+ * al usuario en la base) usar tokenFor(role).
+ */
+export const staffToken = (role) => issueAccessToken({ id: 999999, role });
+
+/**
+ * Cliente HTTP que manda `Authorization: Bearer <token>` del rol pedido en
+ * cada petición: asRole("DOCTOR").get("/api/patients").
+ */
+export const asRole = (role) => {
+  const withToken = (req) =>
+    req.set("Authorization", `Bearer ${staffToken(role)}`);
+
+  return {
+    get: (url) => withToken(request.get(url)),
+    post: (url) => withToken(request.post(url)),
+    patch: (url) => withToken(request.patch(url)),
+    delete: (url) => withToken(request.delete(url)),
+  };
+};
+
+// ADMIN tiene permiso sobre todas las rutas de la matriz (issue #5): es el
+// cliente por defecto de los tests de cada recurso y de los helpers create*.
+export const asAdmin = asRole("ADMIN");
+
+/**
  * Impide ejecutar operaciones destructivas fuera de la base aislada de tests.
  */
 export function assertTestDatabase() {
@@ -67,7 +96,7 @@ export async function createSpecialty(name = `Specialty ${nextSeq()}`) {
 
 export async function createPatient(overrides = {}) {
   const seq = nextSeq();
-  const res = await request.post("/api/patients").send({
+  const res = await asAdmin.post("/api/patients").send({
     firstName: "Lucia",
     lastName: "Gomez",
     documentNumber: String(30000000 + seq),
@@ -81,7 +110,7 @@ export async function createPatient(overrides = {}) {
 
 export async function createUser(overrides = {}) {
   const seq = nextSeq();
-  const res = await request.post("/api/users").send({
+  const res = await asAdmin.post("/api/users").send({
     name: "Ada Lovelace",
     email: `user${seq}@example.com`,
     password: "Password123!",
@@ -154,7 +183,7 @@ export const badTokens = {
 
 export async function createDoctor(specialtyId, overrides = {}) {
   const seq = nextSeq();
-  const res = await request.post("/api/doctors").send({
+  const res = await asAdmin.post("/api/doctors").send({
     firstName: "Gregory",
     lastName: "House",
     licenseNumber: `MN-${10000 + seq}`,
@@ -168,7 +197,7 @@ export async function createDoctor(specialtyId, overrides = {}) {
 
 export async function createNurse(overrides = {}) {
   const seq = nextSeq();
-  const res = await request.post("/api/nurses").send({
+  const res = await asAdmin.post("/api/nurses").send({
     firstName: "Clara",
     lastName: "Barton",
     licenseNumber: `EN-${10000 + seq}`,
@@ -180,7 +209,7 @@ export async function createNurse(overrides = {}) {
 }
 
 export async function createAppointment(overrides = {}) {
-  const res = await request.post("/api/appointments").send({
+  const res = await asAdmin.post("/api/appointments").send({
     durationMinutes: 30,
     reason: "Control clínico",
     ...overrides,

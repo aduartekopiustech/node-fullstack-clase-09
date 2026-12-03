@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
 import {
+  asAdmin,
   closeDatabase,
   createNurse,
   prepareDatabase,
-  request,
   resetTables,
 } from "./setup.js";
 
@@ -16,7 +16,7 @@ after(closeDatabase);
 
 describe("Nurses API", () => {
   it("POST /api/nurses creates nurse with Location header and clean DTO shape", async () => {
-    const res = await request.post("/api/nurses").send({
+    const res = await asAdmin.post("/api/nurses").send({
       firstName: "Florence",
       lastName: "Nightingale",
       licenseNumber: "EN-30100",
@@ -32,7 +32,7 @@ describe("Nurses API", () => {
   it("GET /api/nurses/:id returns existing nurse", async () => {
     const nurse = await createNurse();
 
-    const res = await request.get(`/api/nurses/${nurse.id}`);
+    const res = await asAdmin.get(`/api/nurses/${nurse.id}`);
 
     assert.equal(res.status, 200);
     assert.deepEqual(Object.keys(res.body.data), NURSE_KEYS);
@@ -43,7 +43,7 @@ describe("Nurses API", () => {
     const first = await createNurse({ firstName: "Sofia" });
     const second = await createNurse({ firstName: "Mateo" });
 
-    const res = await request.get("/api/nurses");
+    const res = await asAdmin.get("/api/nurses");
 
     assert.equal(res.status, 200);
     assert.deepEqual(
@@ -59,7 +59,7 @@ describe("Nurses API", () => {
       licenseNumber: "EN-40200",
     });
 
-    const res = await request
+    const res = await asAdmin
       .patch(`/api/nurses/${nurse.id}`)
       .send({ firstName: "Paula Maria" });
 
@@ -75,7 +75,7 @@ describe("Nurses API", () => {
   it("PATCH /api/nurses/:id rejects empty body with 400 VALIDATION_ERROR", async () => {
     const nurse = await createNurse();
 
-    const res = await request.patch(`/api/nurses/${nurse.id}`).send({});
+    const res = await asAdmin.patch(`/api/nurses/${nurse.id}`).send({});
 
     assert.equal(res.status, 400);
     assert.equal(res.body.error.code, "VALIDATION_ERROR");
@@ -84,10 +84,10 @@ describe("Nurses API", () => {
   it("DELETE /api/nurses/:id returns 204 and subsequent GET returns 404 NURSE_NOT_FOUND", async () => {
     const nurse = await createNurse();
 
-    const delRes = await request.delete(`/api/nurses/${nurse.id}`);
+    const delRes = await asAdmin.delete(`/api/nurses/${nurse.id}`);
     assert.equal(delRes.status, 204);
 
-    const getRes = await request.get(`/api/nurses/${nurse.id}`);
+    const getRes = await asAdmin.get(`/api/nurses/${nurse.id}`);
     assert.equal(getRes.status, 404);
     assert.equal(getRes.body.error.code, "NURSE_NOT_FOUND");
   });
@@ -95,7 +95,7 @@ describe("Nurses API", () => {
   it("POST /api/nurses rejects duplicate licenseNumber with 409 LICENSE_NUMBER_TAKEN", async () => {
     await createNurse({ licenseNumber: "EN-88800" });
 
-    const res = await request.post("/api/nurses").send({
+    const res = await asAdmin.post("/api/nurses").send({
       firstName: "Diego",
       lastName: "Castro",
       licenseNumber: "EN-88800",
@@ -106,7 +106,7 @@ describe("Nurses API", () => {
   });
 
   it("POST /api/nurses rejects incomplete body with 400 VALIDATION_ERROR and details", async () => {
-    const res = await request.post("/api/nurses").send({
+    const res = await asAdmin.post("/api/nurses").send({
       firstName: "Diego",
     });
 
@@ -117,7 +117,7 @@ describe("Nurses API", () => {
   });
 
   it("POST /api/nurses rejects unknown field such as specialtyId with 400 VALIDATION_ERROR", async () => {
-    const res = await request.post("/api/nurses").send({
+    const res = await asAdmin.post("/api/nurses").send({
       firstName: "Valeria",
       lastName: "Silva",
       licenseNumber: "EN-90300",
@@ -129,7 +129,7 @@ describe("Nurses API", () => {
   });
 
   it("GET /api/nurses/abc returns 400 INVALID_ID with exact Nurse message", async () => {
-    const res = await request.get("/api/nurses/abc");
+    const res = await asAdmin.get("/api/nurses/abc");
 
     assert.equal(res.status, 400);
     assert.equal(res.body.error.code, "INVALID_ID");
@@ -140,7 +140,7 @@ describe("Nurses API", () => {
   });
 
   it("GET /api/nurses/:id returns 404 NURSE_NOT_FOUND when missing", async () => {
-    const res = await request.get("/api/nurses/999999");
+    const res = await asAdmin.get("/api/nurses/999999");
 
     assert.equal(res.status, 404);
     assert.equal(res.body.error.code, "NURSE_NOT_FOUND");

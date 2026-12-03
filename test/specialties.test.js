@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
 import {
+  asAdmin,
   closeDatabase,
   createSpecialty,
   prepareDatabase,
-  request,
   resetTables,
 } from "./setup.js";
 
@@ -19,7 +19,7 @@ describe("Specialties API", () => {
     const first = await createSpecialty("Cardiología");
     const second = await createSpecialty("Pediatría");
 
-    const res = await request.get("/api/specialties");
+    const res = await asAdmin.get("/api/specialties");
 
     assert.equal(res.status, 200);
     assert.deepEqual(res.body.data, [
@@ -34,7 +34,7 @@ describe("Specialties API", () => {
   it("GET /api/specialties/:id returns existing specialty", async () => {
     const specialty = await createSpecialty("Traumatología");
 
-    const res = await request.get(`/api/specialties/${specialty.id}`);
+    const res = await asAdmin.get(`/api/specialties/${specialty.id}`);
 
     assert.equal(res.status, 200);
     assert.deepEqual(Object.keys(res.body.data), SPECIALTY_KEYS);
@@ -45,14 +45,14 @@ describe("Specialties API", () => {
   });
 
   it("GET /api/specialties/:id returns 404 SPECIALTY_NOT_FOUND when missing", async () => {
-    const res = await request.get("/api/specialties/999999");
+    const res = await asAdmin.get("/api/specialties/999999");
 
     assert.equal(res.status, 404);
     assert.equal(res.body.error.code, "SPECIALTY_NOT_FOUND");
   });
 
   it("GET /api/specialties/abc returns 400 INVALID_ID", async () => {
-    const res = await request.get("/api/specialties/abc");
+    const res = await asAdmin.get("/api/specialties/abc");
 
     assert.equal(res.status, 400);
     assert.equal(res.body.error.code, "INVALID_ID");

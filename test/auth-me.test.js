@@ -10,6 +10,7 @@ import {
   issueAccessToken,
 } from "../src/utils/jwt.js";
 import {
+  asAdmin,
   badTokens,
   closeDatabase,
   createUser,
@@ -120,7 +121,7 @@ describe("GET /api/auth/me when the user is gone (issue #4)", () => {
   it("returns 401 UNAUTHENTICATED when the user was deleted after the token was issued", async () => {
     const user = await createUser({ role: "DOCTOR" });
     const token = issueAccessToken(user);
-    const deleted = await request.delete(`/api/users/${user.id}`);
+    const deleted = await asAdmin.delete(`/api/users/${user.id}`);
     assert.equal(deleted.status, 204);
 
     const res = await getMe(bearer(token));

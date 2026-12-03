@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
 import {
+  asAdmin,
   closeDatabase,
   createAppointment,
   createDoctor,
   createPatient,
   createSpecialty,
   prepareDatabase,
-  request,
   resetTables,
 } from "./setup.js";
 
@@ -47,7 +47,7 @@ describe("Appointments API", () => {
   it("POST /api/appointments creates appointment with Location header and clean DTO shape", async () => {
     const { doctor, patient } = await createParticipants();
 
-    const res = await request.post("/api/appointments").send({
+    const res = await asAdmin.post("/api/appointments").send({
       patientId: patient.id,
       doctorId: doctor.id,
       scheduledAt: "2026-11-20T14:30:00.000Z",
@@ -68,7 +68,7 @@ describe("Appointments API", () => {
     const specialty = await createSpecialty();
     const doctor = await createDoctor(specialty.id);
 
-    const res = await request.post("/api/appointments").send({
+    const res = await asAdmin.post("/api/appointments").send({
       patientId: 999999,
       doctorId: doctor.id,
       scheduledAt: "2026-11-20T14:30:00.000Z",
@@ -86,7 +86,7 @@ describe("Appointments API", () => {
       scheduledAt: "2026-11-20T14:30:00.000Z",
     });
 
-    const res = await request.get(`/api/appointments/${appointment.id}`);
+    const res = await asAdmin.get(`/api/appointments/${appointment.id}`);
 
     assert.equal(res.status, 200);
     assert.deepEqual(Object.keys(res.body.data), APPOINTMENT_KEYS);
@@ -113,7 +113,7 @@ describe("Appointments API", () => {
       scheduledAt: slot,
     });
 
-    const res = await request.post("/api/appointments").send({
+    const res = await asAdmin.post("/api/appointments").send({
       patientId: otherPatient.id,
       doctorId: doctor.id,
       scheduledAt: slot,
@@ -145,7 +145,7 @@ describe("Appointments API", () => {
       scheduledAt: "2026-11-20T12:00:00.000Z",
     });
 
-    const res = await request.get(
+    const res = await asAdmin.get(
       `/api/appointments/search?doctorId=${doctorA.id}`,
     );
 
@@ -170,7 +170,7 @@ describe("Appointments API", () => {
       scheduledAt: "2026-11-21T10:00:00.000Z",
     });
 
-    const res = await request.get("/api/appointments/search?date=2026-11-20");
+    const res = await asAdmin.get("/api/appointments/search?date=2026-11-20");
 
     assert.equal(res.status, 200);
     assert.deepEqual(
@@ -204,7 +204,7 @@ describe("Appointments API", () => {
       scheduledAt: "2026-11-20T10:00:00.000Z",
     });
 
-    const byDoc = await request.get(
+    const byDoc = await asAdmin.get(
       "/api/appointments/search?documentNumber=38111222",
     );
     assert.equal(byDoc.status, 200);
@@ -213,7 +213,7 @@ describe("Appointments API", () => {
       [apptA.id],
     );
 
-    const byName = await request.get(
+    const byName = await asAdmin.get(
       "/api/appointments/search?patientName=acosta",
     );
     assert.equal(byName.status, 200);
@@ -224,7 +224,7 @@ describe("Appointments API", () => {
   });
 
   it("GET /api/appointments/search?doctorId=abc returns 400 VALIDATION_ERROR", async () => {
-    const res = await request.get("/api/appointments/search?doctorId=abc");
+    const res = await asAdmin.get("/api/appointments/search?doctorId=abc");
 
     assert.equal(res.status, 400);
     assert.equal(res.body.error.code, "VALIDATION_ERROR");
@@ -238,7 +238,7 @@ describe("Appointments API", () => {
       scheduledAt: "2026-11-20T14:30:00.000Z",
     });
 
-    const patchRes = await request
+    const patchRes = await asAdmin
       .patch(`/api/appointments/${appointment.id}`)
       .send({ status: "CANCELLED" });
 
@@ -246,7 +246,7 @@ describe("Appointments API", () => {
     assert.equal(patchRes.body.data.status, "CANCELLED");
     assert.notEqual(patchRes.body.data.cancelledAt, null);
 
-    const getRes = await request.get(`/api/appointments/${appointment.id}`);
+    const getRes = await asAdmin.get(`/api/appointments/${appointment.id}`);
     assert.equal(getRes.status, 200);
     assert.equal(getRes.body.data.status, "CANCELLED");
     assert.notEqual(getRes.body.data.cancelledAt, null);
@@ -260,12 +260,12 @@ describe("Appointments API", () => {
       scheduledAt: "2026-11-20T14:30:00.000Z",
     });
 
-    const firstCancel = await request
+    const firstCancel = await asAdmin
       .patch(`/api/appointments/${appointment.id}`)
       .send({ status: "CANCELLED" });
     assert.equal(firstCancel.status, 200);
 
-    const secondCancel = await request
+    const secondCancel = await asAdmin
       .patch(`/api/appointments/${appointment.id}`)
       .send({ status: "CANCELLED" });
     assert.equal(secondCancel.status, 409);
@@ -291,7 +291,7 @@ describe("Appointments API", () => {
       scheduledAt: "2026-11-21T12:00:00.000Z",
     });
 
-    const res = await request.get("/api/appointments");
+    const res = await asAdmin.get("/api/appointments");
 
     assert.equal(res.status, 200);
     assert.deepEqual(
@@ -308,11 +308,11 @@ describe("Appointments API", () => {
       scheduledAt: "2026-11-20T14:30:00.000Z",
     });
 
-    const delRes = await request.delete(`/api/patients/${patient.id}`);
+    const delRes = await asAdmin.delete(`/api/patients/${patient.id}`);
     assert.equal(delRes.status, 409);
     assert.equal(delRes.body.error.code, "PATIENT_HAS_APPOINTMENTS");
 
-    const getRes = await request.get(`/api/patients/${patient.id}`);
+    const getRes = await asAdmin.get(`/api/patients/${patient.id}`);
     assert.equal(getRes.status, 200);
     assert.equal(getRes.body.data.id, patient.id);
   });
@@ -325,16 +325,16 @@ describe("Appointments API", () => {
       scheduledAt: "2026-11-20T14:30:00.000Z",
     });
 
-    const delRes = await request.delete(`/api/appointments/${appointment.id}`);
+    const delRes = await asAdmin.delete(`/api/appointments/${appointment.id}`);
     assert.equal(delRes.status, 204);
 
-    const getRes = await request.get(`/api/appointments/${appointment.id}`);
+    const getRes = await asAdmin.get(`/api/appointments/${appointment.id}`);
     assert.equal(getRes.status, 404);
     assert.equal(getRes.body.error.code, "APPOINTMENT_NOT_FOUND");
   });
 
   it("GET /api/appointments/abc returns 400 INVALID_ID with exact Appointment message", async () => {
-    const res = await request.get("/api/appointments/abc");
+    const res = await asAdmin.get("/api/appointments/abc");
 
     assert.equal(res.status, 400);
     assert.equal(res.body.error.code, "INVALID_ID");

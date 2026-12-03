@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
 import {
+  asAdmin,
   closeDatabase,
   createDoctor,
   createSpecialty,
   prepareDatabase,
-  request,
   resetTables,
 } from "./setup.js";
 
@@ -25,7 +25,7 @@ describe("Doctors API", () => {
   it("POST /api/doctors creates doctor with Location header and nested specialty", async () => {
     const specialty = await createSpecialty("Cardiología");
 
-    const res = await request.post("/api/doctors").send({
+    const res = await asAdmin.post("/api/doctors").send({
       firstName: "Rene",
       lastName: "Favaloro",
       licenseNumber: "MN-45100",
@@ -49,7 +49,7 @@ describe("Doctors API", () => {
       lastName: "Grierson",
     });
 
-    const res = await request.get(`/api/doctors/${doctor.id}`);
+    const res = await asAdmin.get(`/api/doctors/${doctor.id}`);
 
     assert.equal(res.status, 200);
     assert.deepEqual(Object.keys(res.body.data), DOCTOR_KEYS);
@@ -61,7 +61,7 @@ describe("Doctors API", () => {
     const first = await createDoctor(specialty.id, { firstName: "Ana" });
     const second = await createDoctor(specialty.id, { firstName: "Luis" });
 
-    const res = await request.get("/api/doctors");
+    const res = await asAdmin.get("/api/doctors");
 
     assert.equal(res.status, 200);
     assert.deepEqual(
@@ -78,7 +78,7 @@ describe("Doctors API", () => {
       licenseNumber: "MN-55200",
     });
 
-    const res = await request
+    const res = await asAdmin
       .patch(`/api/doctors/${doctor.id}`)
       .send({ lastName: "Lopez Vega" });
 
@@ -96,7 +96,7 @@ describe("Doctors API", () => {
     const specialty = await createSpecialty();
     const doctor = await createDoctor(specialty.id);
 
-    const res = await request.patch(`/api/doctors/${doctor.id}`).send({});
+    const res = await asAdmin.patch(`/api/doctors/${doctor.id}`).send({});
 
     assert.equal(res.status, 400);
     assert.equal(res.body.error.code, "VALIDATION_ERROR");
@@ -106,16 +106,16 @@ describe("Doctors API", () => {
     const specialty = await createSpecialty();
     const doctor = await createDoctor(specialty.id);
 
-    const delRes = await request.delete(`/api/doctors/${doctor.id}`);
+    const delRes = await asAdmin.delete(`/api/doctors/${doctor.id}`);
     assert.equal(delRes.status, 204);
 
-    const getRes = await request.get(`/api/doctors/${doctor.id}`);
+    const getRes = await asAdmin.get(`/api/doctors/${doctor.id}`);
     assert.equal(getRes.status, 404);
     assert.equal(getRes.body.error.code, "DOCTOR_NOT_FOUND");
   });
 
   it("POST /api/doctors rejects nonexistent specialtyId with 400 INVALID_REFERENCE", async () => {
-    const res = await request.post("/api/doctors").send({
+    const res = await asAdmin.post("/api/doctors").send({
       firstName: "Elena",
       lastName: "Rojas",
       licenseNumber: "MN-60100",
@@ -130,7 +130,7 @@ describe("Doctors API", () => {
     const specialty = await createSpecialty();
     await createDoctor(specialty.id, { licenseNumber: "MN-77700" });
 
-    const res = await request.post("/api/doctors").send({
+    const res = await asAdmin.post("/api/doctors").send({
       firstName: "Pedro",
       lastName: "Diaz",
       licenseNumber: "MN-77700",
@@ -142,7 +142,7 @@ describe("Doctors API", () => {
   });
 
   it("POST /api/doctors rejects incomplete body with 400 VALIDATION_ERROR and details", async () => {
-    const res = await request.post("/api/doctors").send({
+    const res = await asAdmin.post("/api/doctors").send({
       firstName: "Elena",
     });
 
@@ -153,7 +153,7 @@ describe("Doctors API", () => {
   });
 
   it("GET /api/doctors/abc returns 400 INVALID_ID with exact Doctor message", async () => {
-    const res = await request.get("/api/doctors/abc");
+    const res = await asAdmin.get("/api/doctors/abc");
 
     assert.equal(res.status, 400);
     assert.equal(res.body.error.code, "INVALID_ID");
@@ -164,7 +164,7 @@ describe("Doctors API", () => {
   });
 
   it("GET /api/doctors/:id returns 404 DOCTOR_NOT_FOUND when missing", async () => {
-    const res = await request.get("/api/doctors/999999");
+    const res = await asAdmin.get("/api/doctors/999999");
 
     assert.equal(res.status, 404);
     assert.equal(res.body.error.code, "DOCTOR_NOT_FOUND");
