@@ -147,7 +147,7 @@ El repositorio incluye la colección completa en formato Postman v2.1 y su entor
 
 | Archivo                                           | Propósito                                                                                          |
 | ------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `docs/postman/Hospital-API.postman_collection.json` | **68 solicitudes** organizadas por carpeta (`Health`, `Users`, `Patients`, `Specialties`, `Doctors`, `Nurses`, `Appointments`) con datos dinámicos, encadenamiento de IDs y limpieza final |
+| `docs/postman/Hospital-API.postman_collection.json` | **70 solicitudes** organizadas por carpeta (`Health`, `Auth`, `Users`, `Patients`, `Specialties`, `Doctors`, `Nurses`, `Appointments`) con datos dinámicos, encadenamiento de IDs y limpieza final |
 | `docs/postman/Local.postman_environment.json`     | Entorno `Local` con `baseUrl = http://localhost:3000`                                              |
 
 ### Preparación previa
@@ -168,7 +168,7 @@ npm run dev
 3. En el selector de entornos (esquina superior derecha), selecciona **Local**.
 4. Haz clic derecho sobre la colección **Hospital API** → **Run collection**.
 5. Verifica que las carpetas mantengan su orden original y pulsa **Run Hospital API**.
-6. Todas las solicitudes capturan sus IDs automáticamente mediante scripts (`pm.collectionVariables`), validan el camino feliz, los filtros de turnos, la cancelación y los errores `400` / `404` / `409`, y eliminan al final los registros creados en la corrida.
+6. La carpeta `Auth` inicia sesión como `admin@hospital.local` (usuario sembrado por `npm run db:seed`), guarda el `accessToken` en una variable de colección y lo envía en `Authorization: Bearer {{accessToken}}` a `GET /api/auth/me`. Las demás solicitudes capturan sus IDs automáticamente mediante scripts (`pm.collectionVariables`), validan el camino feliz, los filtros de turnos, la cancelación y los errores `400` / `404` / `409`, y eliminan al final los registros creados en la corrida.
 
 ### Opción B — Ejecutar de forma automatizada por terminal con Newman
 
@@ -179,7 +179,7 @@ npx newman run docs/postman/Hospital-API.postman_collection.json \
   -e docs/postman/Local.postman_environment.json
 ```
 
-Resultado esperado: **68 requests** y **68 assertions** con `0` fallos, dejando intacto el catálogo de 5 especialidades y sin residuos de prueba.
+Resultado esperado: **70 requests** y **70 assertions** con `0` fallos, dejando intacto el catálogo de 5 especialidades y sin residuos de prueba.
 
 ---
 
@@ -205,10 +205,11 @@ node --env-file=.env.test --test --test-concurrency=1 test/appointments.test.js
 - **Protección de la base de desarrollo**: `assertTestDatabase()` en `test/setup.js` exige `DB_NAME === "hospital_test"` antes de ejecutar `sync({ force: true })` o `TRUNCATE`. Si `.env.test` falta o `DB_NAME` apunta a `hospitaldb`, la corrida aborta con código distinto de `0` sin tocar los datos de desarrollo.
 - **Repetibilidad e independencia de orden**: `--test-concurrency=1` evita colisiones entre archivos y `beforeEach(resetTables)` ejecuta `TRUNCATE TABLE ... RESTART IDENTITY CASCADE` antes de cada caso.
 - **Cierre limpio**: `after(closeDatabase)` limpia las tablas y cierra el pool con `sequelize.close()`, terminando el proceso sin conexiones abiertas.
-- **Alcance (`109` tests en `12` archivos)**:
+- **Alcance (`131` tests en `13` archivos)**:
   - `test/health-users.test.js`: `GET /api/health` y regresión completa de `users`.
   - `test/auth-login.test.js`: `POST /api/auth/login` con `200 { data: { accessToken, tokenType, expiresIn } }`, claims del JWT (`sub`, `role`, `iss`, `aud`, `iat`, `exp`, `exp - iat = 900`) sin datos sensibles, el mismo `401 INVALID_CREDENTIALS` para email inexistente, contraseña incorrecta y usuario inactivo, `password` ausente en respuestas y logs, `400` por campos faltantes y fallo rápido del servidor sin `JWT_SECRET`.
   - `test/auth-middleware.test.js`: middlewares `authenticate` y `authorize` sobre `PATCH /api/users/:id/role`: `401 UNAUTHENTICATED` sin header o con un esquema distinto de `Bearer`, `401 INVALID_TOKEN` para tokens vencidos, firmados con otro secreto, con `iss`/`aud` incorrectos, con otro algoritmo, `alg: none`, alterados o mal formados, `403 FORBIDDEN` para `DOCTOR`/`RECEPTIONIST`, `200` con token `ADMIN` y el header `x-user-role` sin efecto; los rechazos no modifican el rol guardado.
+  - `test/auth-me.test.js`: `GET /api/auth/me` con `200 { data: { id, name, email, role } }` para cada rol (sin `password` ni `isActive`), el rol leído de la base aunque cambie después de emitido el token, `401 UNAUTHENTICATED` sin token, `401 INVALID_TOKEN` para cada token inválido (vencido, otro secreto, `iss`/`aud` incorrectos, otro algoritmo, `alg: none`, alterado, mal formado) y `401 UNAUTHENTICATED` (`Authenticated user no longer active`) si el usuario fue borrado o desactivado después de emitido el token o si el `sub` firmado no corresponde a un id válido.
   - `test/users-roles.test.js`: roles `ADMIN` / `DOCTOR` / `RECEPTIONIST` en alta y en `PATCH /api/users/:id/role` (con token `ADMIN` en `Authorization: Bearer`), rechazo `400` de roles viejos o ausentes, `403 FORBIDDEN` con token de otro rol e `is_active = true` sin exponerse.
   - `test/seed.test.js`: usuarios de prueba con hash bcrypt (`$2b$12$`) e idempotencia de `scripts/seed.js`.
   - `test/native-enums.test.js`: creación de `user_role`, fallo rápido ante valores viejos y recreación con `reset: true`.
@@ -228,9 +229,9 @@ node --env-file=.env.test --test --test-concurrency=1 test/appointments.test.js
 - [ ] `GET http://localhost:3000/api/health` responde `200 {"status":"ok"}`.
 - [ ] `http://localhost:3000/docs` renderiza Swagger UI con las 33 operaciones y `/openapi.yaml` sirve el contrato.
 - [ ] `npx @redocly/cli lint docs/openapi.yaml` finaliza sin errores.
-- [ ] `npx newman run docs/postman/Hospital-API.postman_collection.json -e docs/postman/Local.postman_environment.json` pasa las 68 solicitudes sin fallos.
+- [ ] `npx newman run docs/postman/Hospital-API.postman_collection.json -e docs/postman/Local.postman_environment.json` pasa las 70 solicitudes sin fallos.
 - [ ] `.env` y `.env.test` definen `JWT_SECRET` (distintos entre sí, mínimo 32 caracteres).
-- [ ] `npm test` pasa los 109 tests contra `hospital_test` con código de salida `0`.
+- [ ] `npm test` pasa los 131 tests contra `hospital_test` con código de salida `0`.
 - [ ] `Ctrl + C` detiene el servidor y cierra el pool de conexiones limpiamente.
 
 <sub>[⬅ Volver al README principal](../README.md)</sub>
