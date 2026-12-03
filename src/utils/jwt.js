@@ -23,3 +23,16 @@ export const issueAccessToken = (user) =>
     audience: JWT_AUDIENCE,
     expiresIn: ACCESS_TOKEN_EXPIRES_IN,
   });
+
+/**
+ * Verifica firma, vencimiento, emisor y audiencia y devuelve los claims.
+ * `algorithms` queda fijado a HS256: así se rechazan `alg: none` y
+ * cualquier otro algoritmo que un atacante escriba en el header.
+ * Lanza un error de jsonwebtoken si el token no es válido.
+ */
+export const verifyAccessToken = (token) =>
+  jwt.verify(token, requiredJwtSecret(), {
+    algorithms: [JWT_ALGORITHM],
+    issuer: JWT_ISSUER,
+    audience: JWT_AUDIENCE,
+  });

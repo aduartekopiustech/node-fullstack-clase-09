@@ -2,7 +2,7 @@ import { Router } from "express";
 import * as controller from "../controllers/user.controller.js";
 import { validateBody } from "../middlewares/validate-body.middleware.js";
 import { validateId } from "../middlewares/validate-id.middleware.js";
-import { requireRole } from "../middlewares/require-role.middleware.js";
+import { authenticate, authorize } from "../middlewares/auth.middleware.js";
 import {
   assignRoleDto,
   createUserDto,
@@ -23,9 +23,11 @@ userRouter.patch(
   controller.update,
 );
 // Cambiar un rol no es un PATCH de datos comunes: tiene su ruta y su guard.
+// El rol sale del JWT verificado, nunca de un header que manda el cliente.
 userRouter.patch(
   "/:id/role",
-  requireRole("ADMIN"),
+  authenticate,
+  authorize("ADMIN"),
   validateId("User"),
   validateBody(assignRoleDto),
   controller.assignRole,

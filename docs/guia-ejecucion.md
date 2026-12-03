@@ -205,10 +205,11 @@ node --env-file=.env.test --test --test-concurrency=1 test/appointments.test.js
 - **Protección de la base de desarrollo**: `assertTestDatabase()` en `test/setup.js` exige `DB_NAME === "hospital_test"` antes de ejecutar `sync({ force: true })` o `TRUNCATE`. Si `.env.test` falta o `DB_NAME` apunta a `hospitaldb`, la corrida aborta con código distinto de `0` sin tocar los datos de desarrollo.
 - **Repetibilidad e independencia de orden**: `--test-concurrency=1` evita colisiones entre archivos y `beforeEach(resetTables)` ejecuta `TRUNCATE TABLE ... RESTART IDENTITY CASCADE` antes de cada caso.
 - **Cierre limpio**: `after(closeDatabase)` limpia las tablas y cierra el pool con `sequelize.close()`, terminando el proceso sin conexiones abiertas.
-- **Alcance (`89` tests en `11` archivos)**:
+- **Alcance (`109` tests en `12` archivos)**:
   - `test/health-users.test.js`: `GET /api/health` y regresión completa de `users`.
   - `test/auth-login.test.js`: `POST /api/auth/login` con `200 { data: { accessToken, tokenType, expiresIn } }`, claims del JWT (`sub`, `role`, `iss`, `aud`, `iat`, `exp`, `exp - iat = 900`) sin datos sensibles, el mismo `401 INVALID_CREDENTIALS` para email inexistente, contraseña incorrecta y usuario inactivo, `password` ausente en respuestas y logs, `400` por campos faltantes y fallo rápido del servidor sin `JWT_SECRET`.
-  - `test/users-roles.test.js`: roles `ADMIN` / `DOCTOR` / `RECEPTIONIST` en alta y en `PATCH /api/users/:id/role`, rechazo `400` de roles viejos o ausentes, `403 FORBIDDEN` y `is_active = true` sin exponerse.
+  - `test/auth-middleware.test.js`: middlewares `authenticate` y `authorize` sobre `PATCH /api/users/:id/role`: `401 UNAUTHENTICATED` sin header o con un esquema distinto de `Bearer`, `401 INVALID_TOKEN` para tokens vencidos, firmados con otro secreto, con `iss`/`aud` incorrectos, con otro algoritmo, `alg: none`, alterados o mal formados, `403 FORBIDDEN` para `DOCTOR`/`RECEPTIONIST`, `200` con token `ADMIN` y el header `x-user-role` sin efecto; los rechazos no modifican el rol guardado.
+  - `test/users-roles.test.js`: roles `ADMIN` / `DOCTOR` / `RECEPTIONIST` en alta y en `PATCH /api/users/:id/role` (con token `ADMIN` en `Authorization: Bearer`), rechazo `400` de roles viejos o ausentes, `403 FORBIDDEN` con token de otro rol e `is_active = true` sin exponerse.
   - `test/seed.test.js`: usuarios de prueba con hash bcrypt (`$2b$12$`) e idempotencia de `scripts/seed.js`.
   - `test/native-enums.test.js`: creación de `user_role`, fallo rápido ante valores viejos y recreación con `reset: true`.
   - `test/docs.test.js`: Swagger UI en `/docs` y contrato en `/openapi.yaml`.
@@ -229,7 +230,7 @@ node --env-file=.env.test --test --test-concurrency=1 test/appointments.test.js
 - [ ] `npx @redocly/cli lint docs/openapi.yaml` finaliza sin errores.
 - [ ] `npx newman run docs/postman/Hospital-API.postman_collection.json -e docs/postman/Local.postman_environment.json` pasa las 68 solicitudes sin fallos.
 - [ ] `.env` y `.env.test` definen `JWT_SECRET` (distintos entre sí, mínimo 32 caracteres).
-- [ ] `npm test` pasa los 89 tests contra `hospital_test` con código de salida `0`.
+- [ ] `npm test` pasa los 109 tests contra `hospital_test` con código de salida `0`.
 - [ ] `Ctrl + C` detiene el servidor y cierra el pool de conexiones limpiamente.
 
 <sub>[⬅ Volver al README principal](../README.md)</sub>
