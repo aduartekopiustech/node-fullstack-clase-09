@@ -2,15 +2,22 @@ openapi: 3.2.1
 info:
   title: Hospital API
   summary: Patients, doctors, nurses, appointments and specialties
-  description: REST API for the Node.js course. The users resource comes from Class 7.
+  description: >-
+    REST API for the Node.js course. The users resource comes from Class 7.
+    Every operation except GET /api/health and POST /api/auth/login requires
+    an access token: call POST /api/auth/login, press Authorize and paste the
+    accessToken (without the word Bearer).
   version: 1.0.0
 servers:
   - url: http://localhost:3000
     description: Local
-security: []
+security:
+  - bearerAuth: []
 tags:
   - name: Health
     description: Service status
+  - name: Auth
+    description: Login and authenticated user profile
   - name: Users
     description: Class 7 users
   - name: Patients
@@ -30,6 +37,8 @@ paths:
       tags: [Health]
       summary: Health check
       operationId: getHealth
+      description: Public, no token required.
+      security: []
       responses:
         "200":
           description: API is up
@@ -47,11 +56,90 @@ paths:
                   value:
                     status: ok
 
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: Log in and get an access token
+      operationId: login
+      description: >-
+        Public, no token required. Returns a JWT access token valid for 900
+        seconds (15 minutes). In Swagger UI, copy data.accessToken, press
+        Authorize and paste it without the word Bearer. Unknown email, wrong
+        password and inactive user get the same 401.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginInput"
+            examples:
+              admin:
+                value:
+                  email: admin@hospital.local
+                  password: Admin123!
+      responses:
+        "200":
+          description: Access token issued
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AccessToken"
+              examples:
+                token:
+                  value:
+                    data:
+                      accessToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwicm9sZSI6IkFETUlOIn0.signature
+                      tokenType: Bearer
+                      expiresIn: 900
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/InvalidCredentials"
+
+  /api/auth/me:
+    get:
+      tags: [Auth]
+      summary: Get the authenticated user
+      operationId: getMe
+      description: >-
+        Requires a Bearer token. Allowed roles: any authenticated user. Name,
+        email and role are read from the database, not from the token. If the
+        user was deleted or deactivated after the token was issued, the
+        response is 401 UNAUTHENTICATED with the message "Authenticated user no
+        longer active".
+      responses:
+        "200":
+          description: Authenticated user profile
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/User"
+              examples:
+                admin:
+                  value:
+                    data:
+                      id: 1
+                      name: Admin Hospital
+                      email: admin@hospital.local
+                      role: ADMIN
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
   /api/users:
     get:
       tags: [Users]
       summary: List users
       operationId: listUsers
+      description: "Requires a Bearer token. Allowed roles: ADMIN."
       responses:
         "200":
           description: User collection
@@ -73,10 +161,15 @@ paths:
                         name: Ada Lovelace
                         email: ada@example.com
                         role: RECEPTIONIST
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
     post:
       tags: [Users]
       summary: Create user
       operationId: createUser
+      description: "Requires a Bearer token. Allowed roles: ADMIN."
       requestBody:
         required: true
         content:
@@ -117,6 +210,10 @@ paths:
                       role: RECEPTIONIST
         "400":
           $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/DuplicateConflict"
 
@@ -125,6 +222,7 @@ paths:
       tags: [Users]
       summary: Search users by name or email
       operationId: searchUsers
+      description: "Requires a Bearer token. Allowed roles: ADMIN."
       parameters:
         - name: keywords
           in: query
@@ -154,6 +252,10 @@ paths:
                         name: Ada Lovelace
                         email: ada@example.com
                         role: RECEPTIONIST
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
 
   /api/users/{id}:
     parameters:
@@ -162,6 +264,7 @@ paths:
       tags: [Users]
       summary: Get user by id
       operationId: getUserById
+      description: "Requires a Bearer token. Allowed roles: ADMIN."
       responses:
         "200":
           description: User detail
@@ -183,12 +286,17 @@ paths:
                       role: RECEPTIONIST
         "400":
           $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
     patch:
       tags: [Users]
       summary: Update user
       operationId: updateUser
+      description: "Requires a Bearer token. Allowed roles: ADMIN."
       requestBody:
         required: true
         content:
@@ -220,6 +328,10 @@ paths:
                       role: RECEPTIONIST
         "400":
           $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -228,11 +340,62 @@ paths:
       tags: [Users]
       summary: Delete user
       operationId: deleteUser
+      description: "Requires a Bearer token. Allowed roles: ADMIN."
       responses:
         "204":
           description: User deleted
         "400":
           $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/users/{id}/role:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    patch:
+      tags: [Users]
+      summary: Change user role
+      operationId: assignUserRole
+      description: "Requires a Bearer token. Allowed roles: ADMIN."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RoleUpdate"
+            examples:
+              doctor:
+                value:
+                  role: DOCTOR
+      responses:
+        "200":
+          description: Role updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/User"
+              examples:
+                updated:
+                  value:
+                    data:
+                      id: 1
+                      name: Ada Lovelace
+                      email: ada@example.com
+                      role: DOCTOR
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
 
@@ -241,6 +404,7 @@ paths:
       tags: [Patients]
       summary: List patients
       operationId: listPatients
+      description: "Requires a Bearer token. Allowed roles: ADMIN, DOCTOR, RECEPTIONIST."
       responses:
         "200":
           description: Patient collection
@@ -259,10 +423,15 @@ paths:
                   value:
                     data:
                       - { id: 1, firstName: Ada, lastName: Lovelace, documentNumber: "30111222", birthDate: "1985-12-10" }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
     post:
       tags: [Patients]
       summary: Create patient
       operationId: createPatient
+      description: "Requires a Bearer token. Allowed roles: ADMIN, RECEPTIONIST."
       requestBody:
         required: true
         content:
@@ -295,6 +464,10 @@ paths:
                     data: { id: 1, firstName: Ada, lastName: Lovelace, documentNumber: "30111222", birthDate: "1985-12-10" }
         "400":
           $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/DocumentNumberConflict"
 
@@ -303,6 +476,7 @@ paths:
       tags: [Patients]
       summary: Search patients by first or last name
       operationId: searchPatients
+      description: "Requires a Bearer token. Allowed roles: ADMIN, DOCTOR, RECEPTIONIST."
       parameters:
         - name: keywords
           in: query
@@ -329,6 +503,10 @@ paths:
                   value:
                     data:
                       - { id: 1, firstName: Ada, lastName: Lovelace, documentNumber: "30111222", birthDate: "1985-12-10" }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
 
   /api/patients/{id}:
     parameters:
@@ -337,6 +515,7 @@ paths:
       tags: [Patients]
       summary: Get patient by id
       operationId: getPatientById
+      description: "Requires a Bearer token. Allowed roles: ADMIN, DOCTOR, RECEPTIONIST."
       responses:
         "200":
           description: Patient detail
@@ -354,12 +533,17 @@ paths:
                     data: { id: 1, firstName: Ada, lastName: Lovelace, documentNumber: "30111222", birthDate: "1985-12-10" }
         "400":
           $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/PatientNotFound"
     patch:
       tags: [Patients]
       summary: Update patient
       operationId: updatePatient
+      description: "Requires a Bearer token. Allowed roles: ADMIN, RECEPTIONIST."
       requestBody:
         required: true
         content:
@@ -386,6 +570,10 @@ paths:
                     data: { id: 1, firstName: Ada, lastName: King, documentNumber: "30111222", birthDate: "1985-12-10" }
         "400":
           $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/PatientNotFound"
         "409":
@@ -394,11 +582,16 @@ paths:
       tags: [Patients]
       summary: Delete patient
       operationId: deletePatient
+      description: "Requires a Bearer token. Allowed roles: ADMIN."
       responses:
         "204":
           description: Patient deleted
         "400":
           $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/PatientNotFound"
         "409":
@@ -409,6 +602,7 @@ paths:
       tags: [Specialties]
       summary: List specialties
       operationId: listSpecialties
+      description: "Requires a Bearer token. Allowed roles: ADMIN, DOCTOR, RECEPTIONIST."
       responses:
         "200":
           description: Specialty collection
@@ -428,6 +622,10 @@ paths:
                     data:
                       - { id: 1, name: Cardiología }
                       - { id: 2, name: Pediatría }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
 
   /api/specialties/{id}:
     parameters:
@@ -436,6 +634,7 @@ paths:
       tags: [Specialties]
       summary: Get specialty by id
       operationId: getSpecialtyById
+      description: "Requires a Bearer token. Allowed roles: ADMIN, DOCTOR, RECEPTIONIST."
       responses:
         "200":
           description: Specialty detail
@@ -453,6 +652,10 @@ paths:
                     data: { id: 1, name: Cardiología }
         "400":
           $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/SpecialtyNotFound"
 
@@ -461,6 +664,7 @@ paths:
       tags: [Doctors]
       summary: List doctors
       operationId: listDoctors
+      description: "Requires a Bearer token. Allowed roles: ADMIN, DOCTOR, RECEPTIONIST."
       responses:
         "200":
           description: Doctor collection
@@ -479,10 +683,15 @@ paths:
                   value:
                     data:
                       - { id: 1, firstName: Gregory, lastName: House, licenseNumber: MN-88421, specialty: { id: 2, name: Diagnóstico clínico } }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
     post:
       tags: [Doctors]
       summary: Create doctor
       operationId: createDoctor
+      description: "Requires a Bearer token. Allowed roles: ADMIN."
       requestBody:
         required: true
         content:
@@ -515,6 +724,10 @@ paths:
                     data: { id: 1, firstName: Gregory, lastName: House, licenseNumber: MN-88421, specialty: { id: 2, name: Diagnóstico clínico } }
         "400":
           $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/LicenseNumberConflict"
 
@@ -523,6 +736,7 @@ paths:
       tags: [Doctors]
       summary: Search doctors by first or last name
       operationId: searchDoctors
+      description: "Requires a Bearer token. Allowed roles: ADMIN, DOCTOR, RECEPTIONIST."
       parameters:
         - name: keywords
           in: query
@@ -549,6 +763,10 @@ paths:
                   value:
                     data:
                       - { id: 1, firstName: Gregory, lastName: House, licenseNumber: MN-88421, specialty: { id: 2, name: Diagnóstico clínico } }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
 
   /api/doctors/{id}:
     parameters:
@@ -557,6 +775,7 @@ paths:
       tags: [Doctors]
       summary: Get doctor by id
       operationId: getDoctorById
+      description: "Requires a Bearer token. Allowed roles: ADMIN, DOCTOR, RECEPTIONIST."
       responses:
         "200":
           description: Doctor detail
@@ -574,12 +793,17 @@ paths:
                     data: { id: 1, firstName: Gregory, lastName: House, licenseNumber: MN-88421, specialty: { id: 2, name: Diagnóstico clínico } }
         "400":
           $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/DoctorNotFound"
     patch:
       tags: [Doctors]
       summary: Update doctor
       operationId: updateDoctor
+      description: "Requires a Bearer token. Allowed roles: ADMIN."
       requestBody:
         required: true
         content:
@@ -606,6 +830,10 @@ paths:
                     data: { id: 1, firstName: Gregory, lastName: House, licenseNumber: MN-88421, specialty: { id: 1, name: Cardiología } }
         "400":
           $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/DoctorNotFound"
         "409":
@@ -614,11 +842,16 @@ paths:
       tags: [Doctors]
       summary: Delete doctor
       operationId: deleteDoctor
+      description: "Requires a Bearer token. Allowed roles: ADMIN."
       responses:
         "204":
           description: Doctor deleted
         "400":
           $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/DoctorNotFound"
         "409":
@@ -629,6 +862,7 @@ paths:
       tags: [Nurses]
       summary: List nurses
       operationId: listNurses
+      description: "Requires a Bearer token. Allowed roles: ADMIN, DOCTOR, RECEPTIONIST."
       responses:
         "200":
           description: Nurse collection
@@ -647,10 +881,15 @@ paths:
                   value:
                     data:
                       - { id: 1, firstName: Nina, lastName: Foster, licenseNumber: RN-55421 }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
     post:
       tags: [Nurses]
       summary: Create nurse
       operationId: createNurse
+      description: "Requires a Bearer token. Allowed roles: ADMIN."
       requestBody:
         required: true
         content:
@@ -683,6 +922,10 @@ paths:
                     data: { id: 1, firstName: Nina, lastName: Foster, licenseNumber: RN-55421 }
         "400":
           $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/LicenseNumberConflict"
 
@@ -691,6 +934,7 @@ paths:
       tags: [Nurses]
       summary: Search nurses by first or last name
       operationId: searchNurses
+      description: "Requires a Bearer token. Allowed roles: ADMIN, DOCTOR, RECEPTIONIST."
       parameters:
         - name: keywords
           in: query
@@ -717,6 +961,10 @@ paths:
                   value:
                     data:
                       - { id: 1, firstName: Nina, lastName: Foster, licenseNumber: RN-55421 }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
 
   /api/nurses/{id}:
     parameters:
@@ -725,6 +973,7 @@ paths:
       tags: [Nurses]
       summary: Get nurse by id
       operationId: getNurseById
+      description: "Requires a Bearer token. Allowed roles: ADMIN, DOCTOR, RECEPTIONIST."
       responses:
         "200":
           description: Nurse detail
@@ -742,12 +991,17 @@ paths:
                     data: { id: 1, firstName: Nina, lastName: Foster, licenseNumber: RN-55421 }
         "400":
           $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NurseNotFound"
     patch:
       tags: [Nurses]
       summary: Update nurse
       operationId: updateNurse
+      description: "Requires a Bearer token. Allowed roles: ADMIN."
       requestBody:
         required: true
         content:
@@ -774,6 +1028,10 @@ paths:
                     data: { id: 1, firstName: Nina, lastName: Smith, licenseNumber: RN-55421 }
         "400":
           $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NurseNotFound"
         "409":
@@ -782,11 +1040,16 @@ paths:
       tags: [Nurses]
       summary: Delete nurse
       operationId: deleteNurse
+      description: "Requires a Bearer token. Allowed roles: ADMIN."
       responses:
         "204":
           description: Nurse deleted
         "400":
           $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NurseNotFound"
 
@@ -795,6 +1058,7 @@ paths:
       tags: [Appointments]
       summary: List appointments
       operationId: listAppointments
+      description: "Requires a Bearer token. Allowed roles: ADMIN, DOCTOR, RECEPTIONIST."
       responses:
         "200":
           description: Appointment collection ordered by scheduled time
@@ -813,10 +1077,15 @@ paths:
                   value:
                     data:
                       - { id: 1, scheduledAt: "2026-11-20T14:30:00.000Z", durationMinutes: 30, reason: Control de presión arterial, status: SCHEDULED, cancelledAt: null, patient: { id: 1, firstName: Ada, lastName: Lovelace }, doctor: { id: 1, firstName: Gregory, lastName: House } }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
     post:
       tags: [Appointments]
       summary: Create appointment
       operationId: createAppointment
+      description: "Requires a Bearer token. Allowed roles: ADMIN, RECEPTIONIST."
       requestBody:
         required: true
         content:
@@ -849,6 +1118,10 @@ paths:
                     data: { id: 1, scheduledAt: "2026-11-20T14:30:00.000Z", durationMinutes: 30, reason: Control de presión arterial, status: SCHEDULED, cancelledAt: null, patient: { id: 1, firstName: Ada, lastName: Lovelace }, doctor: { id: 1, firstName: Gregory, lastName: House } }
         "400":
           $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/DoctorSlotConflict"
 
@@ -857,6 +1130,7 @@ paths:
       tags: [Appointments]
       summary: Search appointments by doctor, date or patient
       operationId: searchAppointments
+      description: "Requires a Bearer token. Allowed roles: ADMIN, DOCTOR, RECEPTIONIST."
       parameters:
         - name: doctorId
           in: query
@@ -910,6 +1184,10 @@ paths:
                       - { id: 1, scheduledAt: "2026-11-20T14:30:00.000Z", durationMinutes: 30, reason: Control de presión arterial, status: SCHEDULED, cancelledAt: null, patient: { id: 1, firstName: Ada, lastName: Lovelace }, doctor: { id: 1, firstName: Gregory, lastName: House } }
         "400":
           $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
 
   /api/appointments/{id}:
     parameters:
@@ -918,6 +1196,7 @@ paths:
       tags: [Appointments]
       summary: Get appointment by id
       operationId: getAppointmentById
+      description: "Requires a Bearer token. Allowed roles: ADMIN, DOCTOR, RECEPTIONIST."
       responses:
         "200":
           description: Appointment detail
@@ -935,12 +1214,17 @@ paths:
                     data: { id: 1, scheduledAt: "2026-11-20T14:30:00.000Z", durationMinutes: 30, reason: Control de presión arterial, status: SCHEDULED, cancelledAt: null, patient: { id: 1, firstName: Ada, lastName: Lovelace }, doctor: { id: 1, firstName: Gregory, lastName: House } }
         "400":
           $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/AppointmentNotFound"
     patch:
       tags: [Appointments]
       summary: Update or cancel appointment
       operationId: updateAppointment
+      description: "Requires a Bearer token. Allowed roles: ADMIN, RECEPTIONIST. Cancelling (status CANCELLED) follows the same rule."
       requestBody:
         required: true
         content:
@@ -967,6 +1251,10 @@ paths:
                     data: { id: 1, scheduledAt: "2026-11-20T14:30:00.000Z", durationMinutes: 30, reason: Control de presión arterial, status: CANCELLED, cancelledAt: "2026-11-21T12:00:00.000Z", patient: { id: 1, firstName: Ada, lastName: Lovelace }, doctor: { id: 1, firstName: Gregory, lastName: House } }
         "400":
           $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/AppointmentNotFound"
         "409":
@@ -975,15 +1263,30 @@ paths:
       tags: [Appointments]
       summary: Delete appointment
       operationId: deleteAppointment
+      description: "Requires a Bearer token. Allowed roles: ADMIN."
       responses:
         "204":
           description: Appointment deleted
         "400":
           $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/AppointmentNotFound"
 
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >-
+        Access token from POST /api/auth/login (data.accessToken). Paste only
+        the token, without the word Bearer: Swagger UI adds the
+        "Authorization: Bearer <token>" header. It expires after 15 minutes.
+
   parameters:
     Id:
       name: id
@@ -996,6 +1299,35 @@ components:
         examples: [1]
 
   responses:
+    Unauthorized:
+      description: Missing, malformed, expired or invalid Bearer token
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            missingToken:
+              value: { error: { code: UNAUTHENTICATED, message: Authentication token is required } }
+            invalidToken:
+              value: { error: { code: INVALID_TOKEN, message: Invalid or expired token } }
+    Forbidden:
+      description: The token role is not allowed to call this operation
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            forbidden:
+              value: { error: { code: FORBIDDEN, message: Insufficient permissions } }
+    InvalidCredentials:
+      description: Unknown email, wrong password or inactive user (same body for all)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            invalidCredentials:
+              value: { error: { code: INVALID_CREDENTIALS, message: Invalid credentials } }
     ValidationError:
       description: Invalid request, id or query parameters
       content:
@@ -1245,6 +1577,56 @@ components:
           examples: [newpassword123]
       examples:
         - name: Ada King
+
+    RoleUpdate:
+      type: object
+      required: [role]
+      properties:
+        role:
+          type: string
+          enum: [ADMIN, DOCTOR, RECEPTIONIST]
+          examples: [DOCTOR]
+      examples:
+        - role: DOCTOR
+
+    LoginInput:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          examples: [admin@hospital.local]
+        password:
+          type: string
+          format: password
+          writeOnly: true
+          examples: [Admin123!]
+      examples:
+        - email: admin@hospital.local
+          password: Admin123!
+
+    AccessToken:
+      type: object
+      required: [accessToken, tokenType, expiresIn]
+      properties:
+        accessToken:
+          type: string
+          description: Signed JWT (HS256)
+          examples: [eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwicm9sZSI6IkFETUlOIn0.signature]
+        tokenType:
+          type: string
+          const: Bearer
+          examples: [Bearer]
+        expiresIn:
+          type: integer
+          const: 900
+          description: Seconds until the token expires
+          examples: [900]
+      examples:
+        - accessToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwicm9sZSI6IkFETUlOIn0.signature
+          tokenType: Bearer
+          expiresIn: 900
 
     Patient:
       type: object
