@@ -17,7 +17,14 @@ let sequence = 0;
 
 const nextSeq = () => ++sequence;
 
-export const request = supertest(createApp());
+// Límite de login alto para la suite: un mismo archivo puede hacer más de 10
+// logins (el default) en su proceso. El limitador se prueba con límites
+// chicos en test/hardening.test.js.
+export const TEST_LOGIN_RATE_LIMIT = Object.freeze({ limit: 1000 });
+
+export const request = supertest(
+  createApp({ loginRateLimit: TEST_LOGIN_RATE_LIMIT }),
+);
 
 /**
  * Access Token válido (mismo secreto, alg, iss y aud que el login) para el

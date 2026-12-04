@@ -233,6 +233,20 @@ describe("OpenAPI contract (docs/openapi.yaml)", () => {
     assert.deepEqual(exampleValues(login.responses["401"]), [
       { error: { code: "INVALID_CREDENTIALS", message: "Invalid credentials" } },
     ]);
+
+    // Issue #7: límite de intentos de login.
+    const tooMany = resolve(login.responses["429"]);
+    assert.deepEqual(tooMany.content["application/json"].schema, {
+      $ref: "#/components/schemas/Error",
+    });
+    assert.deepEqual(exampleValues(login.responses["429"]), [
+      {
+        error: {
+          code: "TOO_MANY_REQUESTS",
+          message: "Too many login attempts, please try again later",
+        },
+      },
+    ]);
   });
 
   it("documents GET /api/auth/me under the Auth tag", () => {

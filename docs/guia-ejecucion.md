@@ -132,6 +132,8 @@ Los archivos `.env` y `.env.test` están ignorados en `.gitignore`. En el reposi
 | `DB_LOGGING`  | No        | `false`                  | `false`                       | Imprime las consultas SQL de Sequelize si es `true` |
 | `PORT`        | No        | `3000`                   | `3000`                        | Puerto HTTP del servidor Express                    |
 | `CORS_ORIGIN` | No        | `http://localhost:5173`  | `http://localhost:5173`       | Orígenes permitidos separados por coma              |
+| `LOGIN_RATE_LIMIT_MAX` | No | (sin definir → `10`) | (sin definir → `10`) | Intentos de `POST /api/auth/login` permitidos por IP en cada ventana. Entero positivo; un valor inválido hace que el servidor no arranque (`LOGIN_RATE_LIMIT_MAX must be a positive integer`) |
+| `LOGIN_RATE_LIMIT_WINDOW_MS` | No | (sin definir → `900000`) | (sin definir → `900000`) | Duración de la ventana del límite de login en milisegundos (`900000` = 15 minutos). Entero positivo; mismo fallo rápido si es inválido |
 
 Los datos de PostgreSQL se almacenan en el volumen local `./postgres` montado en `/var/lib/postgresql/data`, por lo que **sobreviven tanto al reinicio del proceso Node como a la recreación del contenedor** (`docker compose up -d --force-recreate`).
 
@@ -191,6 +193,27 @@ El token vence a los 15 minutos: si una operación responde `401 INVALID_TOKEN`,
 ```bash
 npx @redocly/cli lint docs/openapi.yaml
 ```
+
+### Endurecimiento: cabeceras de seguridad, CSP y límite de login
+
+Desde el issue #7 la API aplica la lista mínima de endurecimiento del README §6 (OWASP API2, API4 y API8):
+
+- **`helmet`** agrega a **todas** las respuestas (API, `/docs`, `/openapi.yaml`, errores) cabeceras como `Content-Security-Policy`, `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: no-referrer` y `Cross-Origin-Opener-Policy` / `Cross-Origin-Resource-Policy: same-origin`. La cabecera `X-Powered-By` no se envía. Se ven con `curl -I http://localhost:3000/api/health`.
+- **CSP compatible con Swagger UI**: se usa la política por defecto de `helmet` **sin** `upgrade-insecure-requests`. Con esa directiva, al abrir `/docs` por `http` desde otro host (por ejemplo, una IP de la LAN) el navegador pide los assets y el **Try it out** por `https` y Swagger UI no carga. Swagger solo necesita scripts del mismo origen (`script-src 'self'`), estilos inline (`style-src 'unsafe-inline'`), imágenes `data:` (`img-src 'self' data:`) y `fetch` al mismo origen (`default-src 'self'`), todo incluido en la política por defecto. Además, el inicializador de Swagger usa `validatorUrl: "none"` para no pedir el badge a `validator.swagger.io`. La política servida es:
+
+  ```text
+  default-src 'self';base-uri 'self';font-src 'self' https: data:;form-action 'self';frame-ancestors 'self';img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline'
+  ```
+
+- **Límite de intentos de login**: `POST /api/auth/login` acepta por defecto **10 intentos cada 15 minutos por IP** (configurable con `LOGIN_RATE_LIMIT_MAX` y `LOGIN_RATE_LIMIT_WINDOW_MS`). Cuentan todos los intentos: exitosos, con credenciales incorrectas y con body inválido. Las respuestas del login traen las cabeceras `RateLimit-Policy` y `RateLimit` (draft-7); superado el límite responde `429` con `Retry-After` y el cuerpo:
+
+  ```json
+  { "error": { "code": "TOO_MANY_REQUESTS", "message": "Too many login attempts, please try again later" } }
+  ```
+
+  El resto de las rutas no tiene límite. El contador vive en memoria: se reinicia al terminar la ventana o al reiniciar el servidor. Si corres la colección de Postman/Newman muchas veces seguidas (cada corrida hace un login), puedes llegar al `429`: reinicia el servidor o sube `LOGIN_RATE_LIMIT_MAX`.
+
+La guía con los comandos y salidas esperadas está en [`docs/tarea-015/issue-07-hardening-owasp.md`](tarea-015/issue-07-hardening-owasp.md).
 
 ---
 
@@ -259,7 +282,8 @@ node --env-file=.env.test --test --test-concurrency=1 test/appointments.test.js
 - **Repetibilidad e independencia de orden**: `--test-concurrency=1` evita colisiones entre archivos y `beforeEach(resetTables)` ejecuta `TRUNCATE TABLE ... RESTART IDENTITY CASCADE` antes de cada caso.
 - **Cierre limpio**: `after(closeDatabase)` limpia las tablas y cierra el pool con `sequelize.close()`, terminando el proceso sin conexiones abiertas.
 - **Autenticación en los tests**: `test/setup.js` exporta `asAdmin` y `asRole(role)`, clientes que mandan `Authorization: Bearer <token>` firmado con `staffToken(role)` (igual al del login, sin crear una fila en `users`), y `tokenFor(role)`, que crea un usuario real con ese rol. Los helpers `create*` crean los datos como `ADMIN`.
-- **Alcance (`295` tests en `15` archivos)**:
+- **Límite de login en los tests**: el cliente `request` de `test/setup.js` usa `createApp({ loginRateLimit: { limit: 1000 } })` para que ningún archivo dispare el `429` por accidente (por ejemplo, `test/auth-login.test.js` hace 12 logins); `test/hardening.test.js` prueba el limitador con límites chicos en apps propias.
+- **Alcance (`310` tests en `16` archivos)**:
   - `test/authorization-matrix.test.js`: matriz de permisos del issue #5 recorrida como tabla sobre las 33 operaciones protegidas: sin token → `401 UNAUTHENTICATED`, rol fuera de la matriz → `403 FORBIDDEN` sin cambios en los datos, rol permitido → status de éxito; `401`/`403` antes que `400`/`404` de validación, `x-user-role` sin efecto, `POST /api/users` anónimo → `401`, endpoints públicos sin token y tokens reales del login.
   - `test/health-users.test.js`: `GET /api/health` y regresión completa de `users` (como `ADMIN`).
   - `test/auth-login.test.js`: `POST /api/auth/login` con `200 { data: { accessToken, tokenType, expiresIn } }`, claims del JWT (`sub`, `role`, `iss`, `aud`, `iat`, `exp`, `exp - iat = 900`) sin datos sensibles, el mismo `401 INVALID_CREDENTIALS` para email inexistente, contraseña incorrecta y usuario inactivo, `password` ausente en respuestas y logs, `400` por campos faltantes y fallo rápido del servidor sin `JWT_SECRET`.
@@ -269,7 +293,8 @@ node --env-file=.env.test --test --test-concurrency=1 test/appointments.test.js
   - `test/seed.test.js`: usuarios de prueba con hash bcrypt (`$2b$12$`) e idempotencia de `scripts/seed.js`.
   - `test/native-enums.test.js`: creación de `user_role`, fallo rápido ante valores viejos y recreación con `reset: true`.
   - `test/docs.test.js`: Swagger UI en `/docs` y contrato en `/openapi.yaml`.
-  - `test/openapi.test.js`: contrato `docs/openapi.yaml` (parseado con `yaml`): esquema `bearerAuth` (`http`, `bearer`, `JWT`) y `security` global, `security: []` solo en `GET /api/health` y `POST /api/auth/login`, `401`/`403` compartidos (`Unauthorized`/`Forbidden`) en cada operación protegida, roles de la matriz en cada descripción, `POST /api/auth/login`, `GET /api/auth/me` y `PATCH /api/users/{id}/role` documentados, sin `x-user-role`, y las rutas de Express (leídas del stack del router) iguales a las operaciones del contrato.
+  - `test/hardening.test.js`: cabeceras de `helmet` y ausencia de `x-powered-by` en respuestas `200`, `401` y `404`; CSP de `/docs/`, sus assets y `/openapi.yaml` (la de `helmet` sin `upgrade-insecure-requests`, sin `'unsafe-eval'`, `script-src 'self'`, `img-src` con `data:`) y `validatorUrl: "none"`; límite de login: el intento `límite + 1` responde `429 TOO_MANY_REQUESTS` con `RateLimit-Policy`, `RateLimit` y `Retry-After`, cuentan los intentos fallidos, exitosos y con body inválido, el resto de las rutas (`/api/health`, `/api/auth/me`) sigue respondiendo, una app nueva empieza de cero, valores por defecto `10;w=900`, lectura de `LOGIN_RATE_LIMIT_MAX` / `LOGIN_RATE_LIMIT_WINDOW_MS` y fallo rápido ante valores inválidos.
+  - `test/openapi.test.js`: contrato `docs/openapi.yaml` (parseado con `yaml`): esquema `bearerAuth` (`http`, `bearer`, `JWT`) y `security` global, `security: []` solo en `GET /api/health` y `POST /api/auth/login`, `401`/`403` compartidos (`Unauthorized`/`Forbidden`) en cada operación protegida, roles de la matriz en cada descripción, `POST /api/auth/login` (incluido el `429 TOO_MANY_REQUESTS`), `GET /api/auth/me` y `PATCH /api/users/{id}/role` documentados, sin `x-user-role`, y las rutas de Express (leídas del stack del router) iguales a las operaciones del contrato.
   - `test/specialties.test.js`: listado, detalle, `404` e `INVALID_ID`.
   - `test/patients.test.js`: CRUD, `Location`, DTO de salida sin columnas internas, `400`, `404`, `409 DOCUMENT_NUMBER_TAKEN` e `INVALID_ID`.
   - `test/doctors.test.js`: CRUD, `specialty` anidada, `400 INVALID_REFERENCE`, `409 LICENSE_NUMBER_TAKEN`, `400`, `404` e `INVALID_ID`.
@@ -289,7 +314,10 @@ node --env-file=.env.test --test --test-concurrency=1 test/appointments.test.js
 - [ ] `npx newman run docs/postman/Hospital-API.postman_collection.json -e docs/postman/Local.postman_environment.json` pasa las 70 solicitudes sin fallos.
 - [ ] `.env` y `.env.test` definen `JWT_SECRET` (distintos entre sí, mínimo 32 caracteres).
 - [ ] `curl http://localhost:3000/api/patients` sin token responde `401 UNAUTHENTICATED` y con `Authorization: Bearer <token>` de `admin@hospital.local` responde `200`.
-- [ ] `npm test` pasa los 295 tests contra `hospital_test` con código de salida `0`.
+- [ ] `curl -I http://localhost:3000/api/health` muestra las cabeceras de `helmet` (`Content-Security-Policy`, `X-Content-Type-Options: nosniff`, ...) y no muestra `X-Powered-By`.
+- [ ] El intento número 11 de `POST /api/auth/login` en 15 minutos responde `429 TOO_MANY_REQUESTS`.
+- [ ] `http://localhost:3000/docs/` carga sin errores de CSP en la consola del navegador.
+- [ ] `npm test` pasa los 310 tests contra `hospital_test` con código de salida `0`.
 - [ ] `Ctrl + C` detiene el servidor y cierra el pool de conexiones limpiamente.
 
 <sub>[⬅ Volver al README principal](../README.md)</sub>

@@ -65,7 +65,9 @@ paths:
         Public, no token required. Returns a JWT access token valid for 900
         seconds (15 minutes). In Swagger UI, copy data.accessToken, press
         Authorize and paste it without the word Bearer. Unknown email, wrong
-        password and inactive user get the same 401.
+        password and inactive user get the same 401. Rate limited per IP
+        (default 10 attempts every 15 minutes, every attempt counts): once
+        exceeded it returns 429 until the window resets.
       security: []
       requestBody:
         required: true
@@ -100,6 +102,8 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "401":
           $ref: "#/components/responses/InvalidCredentials"
+        "429":
+          $ref: "#/components/responses/TooManyLoginAttempts"
 
   /api/auth/me:
     get:
@@ -1328,6 +1332,28 @@ components:
           examples:
             invalidCredentials:
               value: { error: { code: INVALID_CREDENTIALS, message: Invalid credentials } }
+    TooManyLoginAttempts:
+      description: Too many login attempts from this IP in the current window
+      headers:
+        RateLimit-Policy:
+          description: Limit and window in seconds (IETF draft-7), e.g. 10;w=900
+          schema:
+            type: string
+        RateLimit:
+          description: Current state (IETF draft-7), e.g. limit=10, remaining=0, reset=840
+          schema:
+            type: string
+        Retry-After:
+          description: Seconds until the window resets
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            tooManyRequests:
+              value: { error: { code: TOO_MANY_REQUESTS, message: "Too many login attempts, please try again later" } }
     ValidationError:
       description: Invalid request, id or query parameters
       content:
