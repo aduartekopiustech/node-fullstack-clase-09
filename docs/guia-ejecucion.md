@@ -160,15 +160,31 @@ La aplicación sirve directamente el contrato OpenAPI `3.2.1` (`docs/openapi.yam
 2. Abre en el navegador:
    - **Swagger UI interactivo**: [http://localhost:3000/docs](http://localhost:3000/docs)
    - **Contrato OpenAPI crudo (YAML)**: [http://localhost:3000/openapi.yaml](http://localhost:3000/openapi.yaml)
-3. Las **33 operaciones** aparecen agrupadas por tags: `Health`, `Users`, `Auth`, `Specialties`, `Patients`, `Doctors`, `Nurses` y `Appointments`.
-4. Para probar una operación desde el navegador:
+3. Las **36 operaciones** aparecen agrupadas por tags: `Health` (1), `Auth` (2: `POST /api/auth/login` y `GET /api/auth/me`), `Users` (7, incluye `PATCH /api/users/{id}/role`), `Patients` (6), `Doctors` (6), `Nurses` (6), `Appointments` (6) y `Specialties` (2).
+4. El contrato declara el esquema de seguridad `bearerAuth` (HTTP Bearer, JWT) y lo exige a nivel global: arriba a la derecha aparece el botón **Authorize** y las 34 operaciones protegidas muestran un candado. Solo `GET /api/health` y `POST /api/auth/login` son públicas (sin candado). Cada operación protegida documenta `401` y `403` (salvo `GET /api/auth/me`, que acepta cualquier rol y solo documenta `401`) y su descripción indica qué roles la pueden llamar (`Allowed roles: ...`).
+5. Para probar una operación desde el navegador:
    - Despliega el endpoint deseado (por ejemplo, `GET /api/specialties`, `POST /api/patients` o `GET /api/appointments/search`).
    - Haz clic en **Try it out**.
    - Completa los parámetros de consulta o el cuerpo JSON de ejemplo y pulsa **Execute**.
    - Revisa debajo el comando `curl` generado, el código de estado HTTP, los headers (`Location` en altas `201`) y el cuerpo de respuesta.
 
-> [!NOTE]
-> El contrato todavía no declara el esquema `bearerAuth` (issue #6), así que Swagger UI no muestra el botón **Authorize** y las operaciones privadas responden `401 UNAUTHENTICATED` desde **Try it out**. Mientras tanto, pruébalas con `curl` y la cabecera `Authorization: Bearer <token>` (ver [La API exige un token Bearer](#la-api-exige-un-token-bearer)) o con Postman. `GET /api/health` y `POST /api/auth/login` funcionan sin token.
+### Autenticarse en Swagger UI (Authorize)
+
+Requiere los usuarios de prueba sembrados (`npm run db:seed` o `npm run db:reset`).
+
+1. Despliega `POST /api/auth/login` (tag `Auth`), pulsa **Try it out**, deja el cuerpo de ejemplo (`admin@hospital.local` / `Admin123!`) y pulsa **Execute**. Respuesta `200`:
+
+   ```json
+   { "data": { "accessToken": "eyJhbGciOi...", "tokenType": "Bearer", "expiresIn": 900 } }
+   ```
+
+2. Copia **solo** el valor de `accessToken` (sin comillas).
+3. Pulsa **Authorize** (arriba a la derecha), pega el token en el campo `Value` de `bearerAuth` **sin escribir `Bearer`** (Swagger UI agrega `Authorization: Bearer <token>` por su cuenta), pulsa **Authorize** y luego **Close**. Los candados quedan cerrados.
+4. Ejecuta `GET /api/auth/me` → `200` con `{ "data": { "id": 1, "name": "Admin Hospital", "email": "admin@hospital.local", "role": "ADMIN" } }`.
+5. Pulsa **Authorize** → **Logout** y ejecuta una operación protegida (por ejemplo `GET /api/patients`) → `401 {"error":{"code":"UNAUTHENTICATED","message":"Authentication token is required"}}`.
+6. Repite los pasos 1-3 con `doctor@hospital.local` / `Doctor123!` y ejecuta una escritura que `DOCTOR` no puede hacer (por ejemplo `POST /api/patients` con el cuerpo de ejemplo) → `403 {"error":{"code":"FORBIDDEN","message":"Insufficient permissions"}}`.
+
+El token vence a los 15 minutos: si una operación responde `401 INVALID_TOKEN`, repite el login y vuelve a autorizar. La guía completa, con el equivalente en `curl`, está en [`docs/tarea-015/issue-06-openapi-bearer.md`](tarea-015/issue-06-openapi-bearer.md).
 
 ### Validar el contrato OpenAPI por consola
 
@@ -243,7 +259,7 @@ node --env-file=.env.test --test --test-concurrency=1 test/appointments.test.js
 - **Repetibilidad e independencia de orden**: `--test-concurrency=1` evita colisiones entre archivos y `beforeEach(resetTables)` ejecuta `TRUNCATE TABLE ... RESTART IDENTITY CASCADE` antes de cada caso.
 - **Cierre limpio**: `after(closeDatabase)` limpia las tablas y cierra el pool con `sequelize.close()`, terminando el proceso sin conexiones abiertas.
 - **Autenticación en los tests**: `test/setup.js` exporta `asAdmin` y `asRole(role)`, clientes que mandan `Authorization: Bearer <token>` firmado con `staffToken(role)` (igual al del login, sin crear una fila en `users`), y `tokenFor(role)`, que crea un usuario real con ese rol. Los helpers `create*` crean los datos como `ADMIN`.
-- **Alcance (`283` tests en `14` archivos)**:
+- **Alcance (`295` tests en `15` archivos)**:
   - `test/authorization-matrix.test.js`: matriz de permisos del issue #5 recorrida como tabla sobre las 33 operaciones protegidas: sin token → `401 UNAUTHENTICATED`, rol fuera de la matriz → `403 FORBIDDEN` sin cambios en los datos, rol permitido → status de éxito; `401`/`403` antes que `400`/`404` de validación, `x-user-role` sin efecto, `POST /api/users` anónimo → `401`, endpoints públicos sin token y tokens reales del login.
   - `test/health-users.test.js`: `GET /api/health` y regresión completa de `users` (como `ADMIN`).
   - `test/auth-login.test.js`: `POST /api/auth/login` con `200 { data: { accessToken, tokenType, expiresIn } }`, claims del JWT (`sub`, `role`, `iss`, `aud`, `iat`, `exp`, `exp - iat = 900`) sin datos sensibles, el mismo `401 INVALID_CREDENTIALS` para email inexistente, contraseña incorrecta y usuario inactivo, `password` ausente en respuestas y logs, `400` por campos faltantes y fallo rápido del servidor sin `JWT_SECRET`.
@@ -253,6 +269,7 @@ node --env-file=.env.test --test --test-concurrency=1 test/appointments.test.js
   - `test/seed.test.js`: usuarios de prueba con hash bcrypt (`$2b$12$`) e idempotencia de `scripts/seed.js`.
   - `test/native-enums.test.js`: creación de `user_role`, fallo rápido ante valores viejos y recreación con `reset: true`.
   - `test/docs.test.js`: Swagger UI en `/docs` y contrato en `/openapi.yaml`.
+  - `test/openapi.test.js`: contrato `docs/openapi.yaml` (parseado con `yaml`): esquema `bearerAuth` (`http`, `bearer`, `JWT`) y `security` global, `security: []` solo en `GET /api/health` y `POST /api/auth/login`, `401`/`403` compartidos (`Unauthorized`/`Forbidden`) en cada operación protegida, roles de la matriz en cada descripción, `POST /api/auth/login`, `GET /api/auth/me` y `PATCH /api/users/{id}/role` documentados, sin `x-user-role`, y las rutas de Express (leídas del stack del router) iguales a las operaciones del contrato.
   - `test/specialties.test.js`: listado, detalle, `404` e `INVALID_ID`.
   - `test/patients.test.js`: CRUD, `Location`, DTO de salida sin columnas internas, `400`, `404`, `409 DOCUMENT_NUMBER_TAKEN` e `INVALID_ID`.
   - `test/doctors.test.js`: CRUD, `specialty` anidada, `400 INVALID_REFERENCE`, `409 LICENSE_NUMBER_TAKEN`, `400`, `404` e `INVALID_ID`.
@@ -266,12 +283,13 @@ node --env-file=.env.test --test --test-concurrency=1 test/appointments.test.js
 - [ ] `.env` y `.env.test` creados localmente e ignorados por Git (`git check-ignore -v .env .env.test`).
 - [ ] `docker compose up -d --wait` deja el contenedor `hospitaldb` en estado `healthy`.
 - [ ] `GET http://localhost:3000/api/health` responde `200 {"status":"ok"}`.
-- [ ] `http://localhost:3000/docs` renderiza Swagger UI con las 33 operaciones y `/openapi.yaml` sirve el contrato.
+- [ ] `http://localhost:3000/docs` renderiza Swagger UI con las 36 operaciones y el botón **Authorize**, y `/openapi.yaml` sirve el contrato.
+- [ ] Desde Swagger UI: login → **Authorize** con el `accessToken` (sin `Bearer`) → `GET /api/auth/me` responde `200`; sin token, `401`; con token de `DOCTOR`, `POST /api/patients` responde `403`.
 - [ ] `npx @redocly/cli lint docs/openapi.yaml` finaliza sin errores.
 - [ ] `npx newman run docs/postman/Hospital-API.postman_collection.json -e docs/postman/Local.postman_environment.json` pasa las 70 solicitudes sin fallos.
 - [ ] `.env` y `.env.test` definen `JWT_SECRET` (distintos entre sí, mínimo 32 caracteres).
 - [ ] `curl http://localhost:3000/api/patients` sin token responde `401 UNAUTHENTICATED` y con `Authorization: Bearer <token>` de `admin@hospital.local` responde `200`.
-- [ ] `npm test` pasa los 283 tests contra `hospital_test` con código de salida `0`.
+- [ ] `npm test` pasa los 295 tests contra `hospital_test` con código de salida `0`.
 - [ ] `Ctrl + C` detiene el servidor y cierra el pool de conexiones limpiamente.
 
 <sub>[⬅ Volver al README principal](../README.md)</sub>
