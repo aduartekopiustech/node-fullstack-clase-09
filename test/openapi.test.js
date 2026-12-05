@@ -20,7 +20,12 @@ const specText = readFileSync(
 const spec = parse(specText);
 
 const HTTP_METHODS = ["get", "post", "put", "patch", "delete"];
-const PUBLIC_OPERATIONS = new Set(["GET /api/health", "POST /api/auth/login"]);
+const PUBLIC_OPERATIONS = new Set([
+  "GET /api/health",
+  "POST /api/auth/login",
+  "POST /api/auth/refresh",
+  "POST /api/auth/logout",
+]);
 const BEARER = [{ bearerAuth: [] }];
 
 // Prefijo con el que se monta cada router: el mismo que en src/app.js y
@@ -140,7 +145,7 @@ describe("OpenAPI contract (docs/openapi.yaml)", () => {
     assert.deepEqual(fromSpec, fromExpress);
   });
 
-  it("keeps GET /api/health and POST /api/auth/login public (security: [])", () => {
+  it("keeps the public operations public (security: [])", () => {
     for (const { key, op } of specOperations()) {
       if (PUBLIC_OPERATIONS.has(key)) {
         assert.deepEqual(op.security, [], key);
@@ -218,14 +223,24 @@ describe("OpenAPI contract (docs/openapi.yaml)", () => {
     const ok = login.responses["200"].content["application/json"];
     const data = resolve(ok.schema.properties.data);
     assert.deepEqual(ok.schema.required, ["data"]);
-    assert.deepEqual(data.required, ["accessToken", "tokenType", "expiresIn"]);
+    assert.deepEqual(data.required, [
+      "accessToken",
+      "tokenType",
+      "expiresIn",
+      "refreshToken",
+      "refreshExpiresIn",
+    ]);
     assert.equal(data.properties.tokenType.const, "Bearer");
     assert.equal(data.properties.expiresIn.const, 900);
+    assert.equal(data.properties.refreshToken.type, "string");
+    assert.equal(data.properties.refreshExpiresIn.type, "integer");
 
     const [example] = Object.values(ok.examples).map(({ value }) => value);
     assert.equal(example.data.tokenType, "Bearer");
     assert.equal(example.data.expiresIn, 900);
     assert.equal(typeof example.data.accessToken, "string");
+    assert.match(example.data.refreshToken, /^[A-Za-z0-9_-]{64}$/);
+    assert.equal(example.data.refreshExpiresIn, 604800);
 
     assert.deepEqual(login.responses["400"], {
       $ref: "#/components/responses/ValidationError",
@@ -247,6 +262,50 @@ describe("OpenAPI contract (docs/openapi.yaml)", () => {
         },
       },
     ]);
+  });
+
+  it("documents POST /api/auth/refresh and POST /api/auth/logout (issue #8)", () => {
+    const refresh = spec.paths["/api/auth/refresh"]?.post;
+    const logout = spec.paths["/api/auth/logout"]?.post;
+    assert.ok(refresh, "POST /api/auth/refresh is missing");
+    assert.ok(logout, "POST /api/auth/logout is missing");
+
+    for (const op of [refresh, logout]) {
+      assert.deepEqual(op.tags, ["Auth"]);
+      assert.deepEqual(op.security, []);
+      const body = resolve(op.requestBody.content["application/json"].schema);
+      assert.deepEqual(body.required, ["refreshToken"]);
+      assert.deepEqual(op.responses["400"], {
+        $ref: "#/components/responses/ValidationError",
+      });
+    }
+
+    // El refresh devuelve el mismo par que el login (schema AccessToken).
+    const ok = refresh.responses["200"].content["application/json"];
+    assert.deepEqual(ok.schema.properties.data, {
+      $ref: "#/components/schemas/AccessToken",
+    });
+    const [example] = Object.values(ok.examples).map(({ value }) => value);
+    assert.equal(example.data.tokenType, "Bearer");
+    assert.equal(example.data.expiresIn, 900);
+    assert.match(example.data.refreshToken, /^[A-Za-z0-9_-]{64}$/);
+    assert.equal(example.data.refreshExpiresIn, 604800);
+
+    assert.deepEqual(refresh.responses["401"], {
+      $ref: "#/components/responses/InvalidRefreshToken",
+    });
+    assert.deepEqual(exampleValues(refresh.responses["401"]), [
+      {
+        error: {
+          code: "INVALID_REFRESH_TOKEN",
+          message: "Invalid or expired refresh token",
+        },
+      },
+    ]);
+
+    // El logout no tiene cuerpo de respuesta.
+    assert.ok(logout.responses["204"]);
+    assert.equal(logout.responses["204"].content, undefined);
   });
 
   it("documents GET /api/auth/me under the Auth tag", () => {

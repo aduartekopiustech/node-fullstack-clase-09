@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "c9f5a51d-7f3d-4e5f-9d2a-hospital-api",
     "name": "Hospital API",
-    "description": "Hospital API verification flow with dynamic test data and captured ids. Run the Auth folder first: Login as admin stores accessToken, which every other request sends through the collection-level Bearer auth (Health check and login are public).",
+    "description": "Hospital API verification flow with dynamic test data and captured ids. Run the Auth folder first: Login as admin stores accessToken (sent by every request through the collection-level Bearer auth) and refreshToken (sent in the JSON body of Refresh token and Logout, which are public).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -26,9 +26,11 @@
                   "pm.test('200 OK with a Bearer access token', () => {",
                   "  pm.response.to.have.status(200);",
                   "  const { data } = pm.response.json();",
-                  "  pm.expect(data).to.have.keys(['accessToken', 'tokenType', 'expiresIn']);",
+                  "  pm.expect(data).to.have.keys(['accessToken', 'tokenType', 'expiresIn', 'refreshToken', 'refreshExpiresIn']);",
                   "  pm.expect(data.tokenType).to.equal('Bearer');",
+                  "  pm.expect(data.refreshExpiresIn).to.equal(604800);",
                   "  pm.collectionVariables.set('accessToken', data.accessToken);",
+                  "  pm.collectionVariables.set('refreshToken', data.refreshToken);",
                   "});"
                 ]
               }
@@ -82,6 +84,85 @@
               "raw": "{{baseUrl}}/api/auth/me",
               "host": ["{{baseUrl}}"],
               "path": ["api", "auth", "me"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Refresh token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK with a new pair; the used refresh token is revoked', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const { data } = pm.response.json();",
+                  "  pm.expect(data).to.have.keys(['accessToken', 'tokenType', 'expiresIn', 'refreshToken', 'refreshExpiresIn']);",
+                  "  pm.expect(data.tokenType).to.equal('Bearer');",
+                  "  pm.expect(data.refreshToken).to.not.equal(pm.collectionVariables.get('refreshToken'));",
+                  "  pm.collectionVariables.set('accessToken', data.accessToken);",
+                  "  pm.collectionVariables.set('refreshToken', data.refreshToken);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": { "type": "noauth" },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/refresh",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "refresh"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Logout",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('204 No Content: the refresh token is revoked', () => {",
+                  "  pm.response.to.have.status(204);",
+                  "  pm.expect(pm.response.text()).to.equal('');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": { "type": "noauth" },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/logout",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "logout"]
             }
           },
           "response": []
@@ -1740,6 +1821,10 @@
     },
     {
       "key": "accessToken",
+      "value": ""
+    },
+    {
+      "key": "refreshToken",
       "value": ""
     },
     {

@@ -746,7 +746,9 @@ Definidos en [`package.json`](package.json):
 
 ### Autenticación paso a paso
 
-Todos los recursos exigen `Authorization: Bearer <accessToken>` salvo `GET /api/health` y `POST /api/auth/login`. El token es un JWT firmado con **HS256**, `iss: hospital-api`, `aud: hospital-clients` y `expiresIn: 900` (15 minutos).
+Todos los recursos exigen `Authorization: Bearer <accessToken>` salvo `GET /api/health`, `POST /api/auth/login`, `POST /api/auth/refresh` y `POST /api/auth/logout`. El **access token** es un JWT firmado con **HS256**, `iss: hospital-api`, `aud: hospital-clients` y `expiresIn: 900` (15 minutos). Para no repetir el login cada 15 minutos, el login también entrega un **refresh token** opaco (7 días por defecto) que se canjea en `POST /api/auth/refresh` por un par nuevo.
+
+El refresh token viaja en el **body del JSON** (decisión del issue #8), no en una cookie: sirve igual para clientes navegador, scripts y `curl`. La base guarda **solo su hash SHA-256**, nunca el valor. La variable opcional `REFRESH_TOKEN_TTL_DAYS` (entero positivo; por defecto `7`) cambia su duración y, si tiene un valor inválido, el servidor no arranca (`Failed to start server: REFRESH_TOKEN_TTL_DAYS must be a positive integer`). El detalle completo está en [`docs/tarea-015/issue-08-refresh-token.md`](docs/tarea-015/issue-08-refresh-token.md).
 
 1. **Iniciar sesión** y leer el `accessToken`:
 
@@ -761,10 +763,14 @@ Todos los recursos exigen `Authorization: Bearer <accessToken>` salvo `GET /api/
      "data": {
        "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
        "tokenType": "Bearer",
-       "expiresIn": 900
+       "expiresIn": 900,
+       "refreshToken": "cTwAUZ4J7R8PMnrqUSr6GArpXavLgDoReARbInPVC0RKo6KqKUQOI0FiMOeg1NNR",
+       "refreshExpiresIn": 604800
      }
    }
    ```
+
+   `refreshToken` es opaco (48 bytes aleatorios en Base64URL, 64 caracteres): **no** es un JWT y no se puede decodificar. `refreshExpiresIn` está en segundos (604800 = 7 días).
 
 2. **Guardar el token en una variable de shell** (sin copiar y pegar):
 
@@ -789,7 +795,39 @@ Todos los recursos exigen `Authorization: Bearer <accessToken>` salvo `GET /api/
    # {"data":[{"id":1,"name":"Cardiología",...}, ...]}
    ```
 
-5. **Ver los tres errores de autorización** (el cuerpo es siempre `{ "error": { "code", "message" } }`):
+5. **Renovar el par cuando vence el access token** (a los 15 minutos, o cuando quieras): `POST /api/auth/refresh` recibe el refresh token en el body y devuelve un par nuevo. El token usado deja de servir en ese mismo momento (rotación).
+
+   ```bash
+   REFRESH=$(curl -s -X POST http://localhost:3000/api/auth/login \
+     -H 'Content-Type: application/json' \
+     -d '{"email":"admin@hospital.local","password":"Admin123!"}' \
+     | node -e 'process.stdin.on("data", (d) => console.log(JSON.parse(d).data.refreshToken))')
+
+   curl -s -X POST http://localhost:3000/api/auth/refresh \
+     -H 'Content-Type: application/json' \
+     -d "{\"refreshToken\":\"$REFRESH\"}"
+   # {"data":{"accessToken":"eyJ...","tokenType":"Bearer","expiresIn":900,"refreshToken":"<otro>","refreshExpiresIn":604800}}
+   ```
+
+   Volver a mandar el token viejo responde `401 INVALID_REFRESH_TOKEN` **y revoca todas las sesiones del usuario** (se interpreta como token robado): el par recién emitido también deja de servir.
+
+6. **Cerrar la sesión** (`POST /api/auth/logout`) revoca ese refresh token y responde `204` sin cuerpo, exista o no el token (idempotente, sin oráculo):
+
+   ```bash
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST http://localhost:3000/api/auth/logout \
+     -H 'Content-Type: application/json' \
+     -d "{\"refreshToken\":\"$REFRESH\"}"
+   # 204
+
+   curl -s -w ' %{http_code}\n' -X POST http://localhost:3000/api/auth/refresh \
+     -H 'Content-Type: application/json' \
+     -d "{\"refreshToken\":\"$REFRESH\"}"
+   # {"error":{"code":"INVALID_REFRESH_TOKEN","message":"Invalid or expired refresh token"}} 401
+   ```
+
+   El access token sigue siendo válido hasta que vence (es _stateless_), así que un logout real del lado del cliente consiste en olvidar los dos tokens y cerrar la sesión en el servidor con `logout`.
+
+7. **Ver los tres errores de autorización** (el cuerpo es siempre `{ "error": { "code", "message" } }`):
 
    ```bash
    # Sin token: 401
@@ -831,12 +869,14 @@ El orden de los middlewares importa: `authenticate` y `authorize` van **antes** 
 
 ### Endpoints
 
-Las **36 operaciones** del contrato [`docs/openapi.yaml`](docs/openapi.yaml) (OpenAPI 3.2.1), con los roles de la matriz:
+Las **38 operaciones** del contrato [`docs/openapi.yaml`](docs/openapi.yaml) (OpenAPI 3.2.1), con los roles de la matriz:
 
 | Método   | Ruta                          | Roles permitidos                          |
 | -------- | ----------------------------- | ----------------------------------------- |
 | `GET`    | `/api/health`                 | Público                                   |
 | `POST`   | `/api/auth/login`             | Público                                   |
+| `POST`   | `/api/auth/refresh`           | Público (recibe el refresh token en el body) |
+| `POST`   | `/api/auth/logout`            | Público (recibe el refresh token en el body) |
 | `GET`    | `/api/auth/me`                | Cualquier rol autenticado                 |
 | `GET`    | `/api/users`                  | `ADMIN`                                   |
 | `POST`   | `/api/users`                  | `ADMIN`                                   |
@@ -897,6 +937,7 @@ Los códigos se arman en [`src/middlewares/error.middleware.js`](src/middlewares
 | `401` | `UNAUTHENTICATED`                                                                                       | Falta el header, el esquema no es `Bearer`, o el usuario del token ya no existe o está inactivo |
 | `401` | `INVALID_TOKEN`                                                                                         | Firma, `alg`, `iss`, `aud` incorrectos, token vencido o mal formado                           |
 | `401` | `INVALID_CREDENTIALS`                                                                                   | Login con email inexistente, contraseña incorrecta o usuario inactivo (mismo cuerpo para los tres) |
+| `401` | `INVALID_REFRESH_TOKEN`                                                                                 | Refresh token inexistente, vencido o revocado (mismo cuerpo para los tres; el reuso revoca todas las sesiones) |
 | `403` | `FORBIDDEN`                                                                                             | Token válido con un rol fuera de la matriz                                                    |
 | `404` | `USER_NOT_FOUND`, `SPECIALTY_NOT_FOUND`, `PATIENT_NOT_FOUND`, `DOCTOR_NOT_FOUND`, `NURSE_NOT_FOUND`, `APPOINTMENT_NOT_FOUND` | El recurso pedido no existe            |
 | `404` | `ROUTE_NOT_FOUND`                                                                                       | La ruta no existe                                                                             |
@@ -913,7 +954,7 @@ Los códigos se arman en [`src/middlewares/error.middleware.js`](src/middlewares
 
 ### Límite de intentos y cabeceras de seguridad
 
-- **Login**: `POST /api/auth/login` acepta **10 intentos cada 15 minutos por IP** (configurable con `LOGIN_RATE_LIMIT_MAX` y `LOGIN_RATE_LIMIT_WINDOW_MS`). Cuentan todos los intentos, también los fallidos. El intento 11 responde `429 TOO_MANY_REQUESTS` con las cabeceras `RateLimit-Policy`, `RateLimit` y `Retry-After`. El resto de las rutas no tiene límite y el contador vive en memoria (se reinicia al terminar la ventana o al reiniciar el servidor).
+- **Login**: `POST /api/auth/login` acepta **10 intentos cada 15 minutos por IP** (configurable con `LOGIN_RATE_LIMIT_MAX` y `LOGIN_RATE_LIMIT_WINDOW_MS`). Cuentan todos los intentos, también los fallidos. El intento 11 responde `429 TOO_MANY_REQUESTS` con las cabeceras `RateLimit-Policy`, `RateLimit` y `Retry-After`. El resto de las rutas no tiene límite y el contador vive en memoria (se reinicia al terminar la ventana o al reiniciar el servidor). `POST /api/auth/refresh` y `POST /api/auth/logout` tampoco lo tienen: no son un vector de fuerza bruta (el token tiene 384 bits de entropía y no se puede adivinar) y ya exigen una sesión válida que se consume en el intento.
 - **Cabeceras**: `helmet` agrega a todas las respuestas `Content-Security-Policy`, `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: no-referrer`, entre otras, y `X-Powered-By` no se envía. Se ven con `curl -I http://localhost:3000/api/health`. El detalle y la justificación de la CSP están en [`docs/tarea-015/issue-07-hardening-owasp.md`](docs/tarea-015/issue-07-hardening-owasp.md).
 
 ### Más detalle
@@ -921,10 +962,11 @@ Los códigos se arman en [`src/middlewares/error.middleware.js`](src/middlewares
 | Documento                                                                                    | Contenido                                                                                  |
 | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | [`docs/guia-ejecucion.md`](docs/guia-ejecucion.md)                                            | Puesta en marcha, variables de entorno, scripts, Postman/Newman, tests y checklist          |
-| [`docs/postman/`](docs/postman/)                                                              | Colección de Postman v2.1 (70 solicitudes) y entorno `Local` para el Collection Runner o Newman |
+| [`docs/postman/`](docs/postman/)                                                              | Colección de Postman v2.1 (72 solicitudes) y entorno `Local` para el Collection Runner o Newman |
 | [`docs/tarea-015/issue-05-proteger-recursos.md`](docs/tarea-015/issue-05-proteger-recursos.md) | Matriz de roles operación por operación, con un token por rol                               |
 | [`docs/tarea-015/issue-06-openapi-bearer.md`](docs/tarea-015/issue-06-openapi-bearer.md)       | `bearerAuth` en el contrato y el flujo de **Authorize** en Swagger UI                       |
 | [`docs/tarea-015/issue-07-hardening-owasp.md`](docs/tarea-015/issue-07-hardening-owasp.md)     | `helmet`, CSP compatible con Swagger UI y límite de intentos de login                       |
+| [`docs/tarea-015/issue-08-refresh-token.md`](docs/tarea-015/issue-08-refresh-token.md)         | Refresh token opaco, rotación con detección de reuso, logout y decisión de transporte       |
 
 <sub>[⬆ Volver al índice](#contenido)</sub>
 
@@ -940,7 +982,7 @@ La API sirve el contrato **OpenAPI 3.2.1** de [`docs/openapi.yaml`](docs/openapi
 2. Abrir [http://localhost:3000/docs](http://localhost:3000/docs). La ruta redirige con `301` a `/docs/` (la barra final es necesaria: el `index.html` de `swagger-ui-dist` carga sus assets con rutas relativas).
 3. El contrato crudo queda en [http://localhost:3000/openapi.yaml](http://localhost:3000/openapi.yaml) para descargarlo o pasarlo a otra herramienta.
 
-Se ven las **36 operaciones** agrupadas por tag (`Health`, `Auth`, `Users`, `Patients`, `Doctors`, `Nurses`, `Appointments`, `Specialties`). El contrato declara el esquema `bearerAuth` (`type: http`, `scheme: bearer`, `bearerFormat: JWT`) a nivel global, así que arriba a la derecha aparece el botón **Authorize** y las 34 operaciones protegidas muestran un candado. Solo `GET /api/health` y `POST /api/auth/login` son públicas.
+Se ven las **38 operaciones** agrupadas por tag (`Health`, `Auth`, `Users`, `Patients`, `Doctors`, `Nurses`, `Appointments`, `Specialties`). El contrato declara el esquema `bearerAuth` (`type: http`, `scheme: bearer`, `bearerFormat: JWT`) a nivel global, así que arriba a la derecha aparece el botón **Authorize** y las 34 operaciones protegidas muestran un candado. Son públicas `GET /api/health`, `POST /api/auth/login`, `POST /api/auth/refresh` y `POST /api/auth/logout`.
 
 ### Autenticarse en Swagger UI (Authorize)
 
@@ -951,7 +993,7 @@ Se ven las **36 operaciones** agrupadas por tag (`Health`, `Auth`, `Users`, `Pat
 5. Para "desloguearse": **Authorize** → **Logout**.
 
 > [!TIP]
-> El token vence a los 15 minutos. Si una operación responde `401` con `code: "INVALID_TOKEN"`, repetir el login y volver a autorizar. El **Logout** de Swagger UI solo olvida el token en el navegador: no hay sesión del lado del servidor que cerrar.
+> El access token vence a los 15 minutos. Si una operación responde `401` con `code: "INVALID_TOKEN"`, renová el par con `POST /api/auth/refresh` (tag `Auth`) o repetí el login y volvé a autorizar. El **Logout** de Swagger UI solo olvida el token en el navegador; para cerrar la sesión del lado del servidor está `POST /api/auth/logout`, que se llama a mano desde Swagger UI o con `curl` (no está conectado a ese botón).
 
 ### Qué se ve cuando falta permiso
 
@@ -1001,7 +1043,7 @@ Versiones **instaladas** (tomadas de `package-lock.json`; `package.json` las dec
 | **`node:test`**             | Incluido en Node.js | Runner de la suite de integración                                         |
 | **supertest**               | 7.3.2     | Cliente HTTP de los tests: monta `createApp()` sin abrir el puerto 3000             |
 | **yaml**                    | 2.9.1     | Parseo del contrato OpenAPI en `test/openapi.test.js` (dependencia de desarrollo)    |
-| **Postman / Newman**        | Colección v2.1 | `docs/postman/`: 70 solicitudes ejecutables en Postman o con `npx newman`      |
+| **Postman / Newman**        | Colección v2.1 | `docs/postman/`: 72 solicitudes ejecutables en Postman o con `npx newman`      |
 
 > [!NOTE]
 > `yaml`, `supertest` y la colección de Postman no forman parte del runtime de la API: solo se usan para probarla. Las dependencias de desarrollo (`supertest`, `yaml`) hacen falta para `npm test`; la colección de Postman se ejecuta con `npx newman`, que no es una dependencia del proyecto.
@@ -1026,6 +1068,16 @@ erDiagram
         varchar password "NOT NULL — guarda el hash bcrypt"
         user_role role "NOT NULL — sin default"
         boolean is_active "NOT NULL DEFAULT true"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    REFRESH_TOKENS {
+        int id PK
+        int user_id FK
+        varchar token_hash UK "SHA-256 del token opaco, en hexadecimal"
+        timestamptz expires_at "NOT NULL"
+        timestamptz revoked_at "NULL mientras la sesión está activa"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -1082,12 +1134,14 @@ erDiagram
     SPECIALTIES ||--o{ DOCTORS : "agrupa"
     PATIENTS ||--o{ APPOINTMENTS : "agenda"
     DOCTORS ||--o{ APPOINTMENTS : "atiende"
+    USERS ||--o{ REFRESH_TOKENS : "inicia sesión"
 ```
 
 **Qué cambió respecto de la Clase 8**
 
 - `users.role` dejó de ser `ROLE_USER` / `ROLE_ADMIN` y ahora es `ADMIN` / `DOCTOR` / `RECEPTIONIST`, **sin valor por defecto**: el rol se elige explícitamente al crear el usuario y un rol fuera del ENUM devuelve `400`.
 - `users.is_active` es nueva (`boolean NOT NULL DEFAULT true`): un usuario inactivo conserva sus datos pero no puede iniciar sesión (`401 INVALID_CREDENTIALS`) ni usar un token emitido antes de la baja (`401 UNAUTHENTICATED` en `/api/auth/me`).
+- `refresh_tokens` es nueva también (issue #8): una fila por sesión abierta. Guarda el **hash** SHA-256 del refresh token (nunca el valor), cuándo vence y cuándo se revocó (rotación, logout, reuso o usuario dado de baja). Un usuario tiene cero o muchas sesiones; borrar el usuario borra sus sesiones.
 
 El resto del esquema —`specialties`, `patients`, `doctors`, `nurses`, `appointments`, sus FK con `ON DELETE RESTRICT` y los índices únicos— no cambió en esta tarea.
 
@@ -1109,6 +1163,7 @@ El resto del esquema —`specialties`, `patients`, `doctors`, `nurses`, `appoint
 | `doctors` → `appointments`  | 1 : N        | Un médico atiende cero o muchos turnos; cada turno es de un médico                                           |
 | `patients` ↔ `doctors`      | N : M        | **A través de `appointments`.** No es una relación directa: siempre pasa por un turno con fecha, hora y estado |
 | `nurses` ↔ todo             | —            | Independiente en este MVP                                                                                    |
+| `users` → `refresh_tokens`  | 1 : N        | Un usuario abre cero o muchas sesiones (una por login o dispositivo); cada sesión pertenece a un usuario. Es la **única** FK del esquema con `ON DELETE CASCADE` (ver abajo) |
 | `users` ↔ todo              | —            | Independiente **en el DER**: no hay FK entre `users` y el personal médico. La relación es lógica (una persona con cuenta y rol) y ahora sí autoriza: el `role` del token decide qué operaciones puede llamar |
 
 > [!NOTE]
@@ -1119,6 +1174,9 @@ El resto del esquema —`specialties`, `patients`, `doctors`, `nurses`, `appoint
 
 > [!TIP]
 > `ON DELETE` es parte del modelo, no un detalle del ORM. Con `RESTRICT`, borrar un paciente o un médico con turnos **falla** y la API responde `409` (`PATIENT_HAS_APPOINTMENTS` / `DOCTOR_HAS_APPOINTMENTS`): el motor avisa que dejaría datos huérfanos. Con `CASCADE` se borrarían turnos —y con ellos el registro de las cancelaciones— sin que nadie lo pidiera.
+
+> [!NOTE]
+> La excepción es `refresh_tokens`, la única relación con `ON DELETE CASCADE`: un refresh token no es un dato clínico que deba sobrevivir, es una **credencial**. Si se borra el usuario, sus sesiones tienen que desaparecer con él; con `RESTRICT` no se podría borrar ningún usuario que hubiera iniciado sesión y las sesiones huérfanas seguirían siendo válidas. Un refresh token que sobrevive a su usuario es un problema de seguridad.
 
 <sub>[⬆ Volver al índice](#contenido)</sub>
 

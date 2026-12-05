@@ -85,7 +85,7 @@ export async function prepareDatabase() {
 export async function resetTables() {
   assertTestDatabase();
   await sequelize.query(
-    "TRUNCATE TABLE appointments, doctors, nurses, patients, specialties, users RESTART IDENTITY CASCADE",
+    "TRUNCATE TABLE appointments, refresh_tokens, doctors, nurses, patients, specialties, users RESTART IDENTITY CASCADE",
   );
 }
 
