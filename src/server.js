@@ -2,12 +2,16 @@ import "dotenv/config";
 import { createApp } from "./app.js";
 import { connectDatabase, sequelize } from "./config/database.js";
 import { requiredJwtSecret } from "./config/env.js";
+import { refreshTokenTtlDays } from "./config/refresh-token.js";
 
 const port = Number(process.env.PORT ?? 3000);
 
 const main = async () => {
   // Sin JWT_SECRET no se pueden firmar tokens: falla antes de conectar.
   requiredJwtSecret();
+  // Un REFRESH_TOKEN_TTL_DAYS inválido tampoco puede arrancar: se valida acá,
+  // de una sola vez, en lugar de descubrirlo en el primer login.
+  refreshTokenTtlDays();
 
   await connectDatabase();
 

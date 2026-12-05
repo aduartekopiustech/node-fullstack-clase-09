@@ -5,6 +5,7 @@ import { Patient } from "./patient.model.js";
 import { Doctor } from "./doctor.model.js";
 import { Nurse } from "./nurse.model.js";
 import { Appointment } from "./appointment.model.js";
+import { RefreshToken } from "./refresh-token.model.js";
 
 Specialty.hasMany(Doctor, {
   foreignKey: { name: "specialtyId", allowNull: false },
@@ -48,4 +49,32 @@ Appointment.belongsTo(Doctor, {
   onUpdate: "CASCADE",
 });
 
-export { sequelize, User, Specialty, Patient, Doctor, Nurse, Appointment };
+// Sesiones del usuario (issue #8). A diferencia del resto de las
+// asociaciones (ON DELETE RESTRICT), acá el CASCADE es deliberado: un refresh
+// token no es un dato clínico que deba sobrevivir, es una credencial. Si se
+// borra el usuario, sus sesiones tienen que desaparecer con él; con RESTRICT
+// no se podría borrar ningún usuario que haya iniciado sesión.
+User.hasMany(RefreshToken, {
+  foreignKey: { name: "userId", allowNull: false },
+  as: "refreshTokens",
+  onDelete: "CASCADE",
+  onUpdate: "CASCADE",
+});
+
+RefreshToken.belongsTo(User, {
+  foreignKey: { name: "userId", allowNull: false },
+  as: "user",
+  onDelete: "CASCADE",
+  onUpdate: "CASCADE",
+});
+
+export {
+  sequelize,
+  User,
+  Specialty,
+  Patient,
+  Doctor,
+  Nurse,
+  Appointment,
+  RefreshToken,
+};

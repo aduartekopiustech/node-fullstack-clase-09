@@ -36,7 +36,7 @@ beforeEach(resetTables);
 after(closeDatabase);
 
 describe("POST /api/auth/login (issue #2)", () => {
-  it("returns 200 with { data: { accessToken, tokenType: Bearer, expiresIn: 900 } }", async () => {
+  it("returns 200 with { data: { accessToken, tokenType: Bearer, expiresIn: 900 } } plus the refresh token pair", async () => {
     const user = await createUser({ email: "doc@example.com", role: "DOCTOR" });
 
     const res = await login({ email: user.email, password: PASSWORD });
@@ -46,11 +46,16 @@ describe("POST /api/auth/login (issue #2)", () => {
     assert.deepEqual(Object.keys(res.body.data).sort(), [
       "accessToken",
       "expiresIn",
+      "refreshExpiresIn",
+      "refreshToken",
       "tokenType",
     ]);
     assert.equal(typeof res.body.data.accessToken, "string");
     assert.equal(res.body.data.tokenType, "Bearer");
     assert.equal(res.body.data.expiresIn, EXPIRES_IN);
+    // El refresh token (issue #8) se prueba en test/auth-refresh.test.js.
+    assert.equal(typeof res.body.data.refreshToken, "string");
+    assert.equal(res.body.data.refreshExpiresIn, 7 * 24 * 60 * 60);
   });
 
   it("issues an HS256 token with sub, role, iss, aud, iat, exp (exp - iat = 900) and no sensitive data", async () => {

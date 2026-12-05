@@ -4,9 +4,11 @@ info:
   summary: Patients, doctors, nurses, appointments and specialties
   description: >-
     REST API for the Node.js course. The users resource comes from Class 7.
-    Every operation except GET /api/health and POST /api/auth/login requires
-    an access token: call POST /api/auth/login, press Authorize and paste the
-    accessToken (without the word Bearer).
+    Public operations: GET /api/health, POST /api/auth/login,
+    POST /api/auth/refresh and POST /api/auth/logout. Every other operation
+    requires an access token: call POST /api/auth/login, press Authorize and
+    paste the accessToken (without the word Bearer). When the 15-minute access
+    token expires, POST /api/auth/refresh returns a new pair.
   version: 1.0.0
 servers:
   - url: http://localhost:3000
@@ -17,7 +19,7 @@ tags:
   - name: Health
     description: Service status
   - name: Auth
-    description: Login and authenticated user profile
+    description: Login, refresh token rotation, logout and authenticated user profile
   - name: Users
     description: Class 7 users
   - name: Patients
@@ -59,15 +61,17 @@ paths:
   /api/auth/login:
     post:
       tags: [Auth]
-      summary: Log in and get an access token
+      summary: Log in and get an access token plus a refresh token
       operationId: login
       description: >-
         Public, no token required. Returns a JWT access token valid for 900
-        seconds (15 minutes). In Swagger UI, copy data.accessToken, press
-        Authorize and paste it without the word Bearer. Unknown email, wrong
-        password and inactive user get the same 401. Rate limited per IP
-        (default 10 attempts every 15 minutes, every attempt counts): once
-        exceeded it returns 429 until the window resets.
+        seconds (15 minutes) and an opaque refresh token valid for 604800
+        seconds (7 days by default, see REFRESH_TOKEN_TTL_DAYS); the database
+        stores only the SHA-256 of the refresh token. In Swagger UI, copy
+        data.accessToken, press Authorize and paste it without the word Bearer.
+        Unknown email, wrong password and inactive user get the same 401. Rate
+        limited per IP (default 10 attempts every 15 minutes, every attempt
+        counts): once exceeded it returns 429 until the window resets.
       security: []
       requestBody:
         required: true
@@ -82,7 +86,7 @@ paths:
                   password: Admin123!
       responses:
         "200":
-          description: Access token issued
+          description: Access token and refresh token issued
           content:
             application/json:
               schema:
@@ -98,12 +102,94 @@ paths:
                       accessToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwicm9sZSI6IkFETUlOIn0.signature
                       tokenType: Bearer
                       expiresIn: 900
+                      refreshToken: cTwAUZ4J7R8PMnrqUSr6GArpXavLgDoReARbInPVC0RKo6KqKUQOI0FiMOeg1NNR
+                      refreshExpiresIn: 604800
         "400":
           $ref: "#/components/responses/ValidationError"
         "401":
           $ref: "#/components/responses/InvalidCredentials"
         "429":
           $ref: "#/components/responses/TooManyLoginAttempts"
+
+  /api/auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Rotate the refresh token and get a new pair
+      operationId: refreshToken
+      description: >-
+        Public, no token required: the refresh token travels in the JSON body,
+        not in a cookie. The received token is hashed with SHA-256, looked up
+        and rotated inside a transaction with a row lock, so a refresh never
+        leaves two active tokens and two concurrent refreshes with the same
+        token cannot both succeed. The used refresh token stops working as
+        soon as the new pair is issued. Unknown, expired or already revoked
+        tokens get the same 401 INVALID_REFRESH_TOKEN; reusing a rotated or
+        logged-out token revokes every active session of that user and still
+        answers the same 401. No rate limit on this operation: it already
+        requires a valid session and consumes it.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshTokenInput"
+            examples:
+              rotating:
+                value:
+                  refreshToken: cTwAUZ4J7R8PMnrqUSr6GArpXavLgDoReARbInPVC0RKo6KqKUQOI0FiMOeg1NNR
+      responses:
+        "200":
+          description: New access token and new refresh token; the previous one is revoked
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AccessToken"
+              examples:
+                rotated:
+                  value:
+                    data:
+                      accessToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwicm9sZSI6IkFETUlOIn0.signature
+                      tokenType: Bearer
+                      expiresIn: 900
+                      refreshToken: 5HMXb9pKq2QvT0dR7sLeYh1uJcWm4aNzE8oIiGfD3kP6rUtBvCxSg0jLwAe2yMnZ
+                      refreshExpiresIn: 604800
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/InvalidRefreshToken"
+
+  /api/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke the refresh token of this session
+      operationId: logout
+      description: >-
+        Public, no token required: the refresh token travels in the JSON body.
+        Marks the token as revoked (revokedAt) and always answers 204 without
+        body, whether the token existed, was already revoked or never existed:
+        the endpoint is idempotent and gives no oracle. Only the received
+        token is revoked, so the other sessions of the same user keep working.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshTokenInput"
+            examples:
+              closing:
+                value:
+                  refreshToken: cTwAUZ4J7R8PMnrqUSr6GArpXavLgDoReARbInPVC0RKo6KqKUQOI0FiMOeg1NNR
+      responses:
+        "204":
+          description: Session closed (or already closed). No body.
+        "400":
+          $ref: "#/components/responses/ValidationError"
 
   /api/auth/me:
     get:
@@ -1332,6 +1418,15 @@ components:
           examples:
             invalidCredentials:
               value: { error: { code: INVALID_CREDENTIALS, message: Invalid credentials } }
+    InvalidRefreshToken:
+      description: Unknown, expired or already revoked refresh token (same body for all)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            invalidRefreshToken:
+              value: { error: { code: INVALID_REFRESH_TOKEN, message: Invalid or expired refresh token } }
     TooManyLoginAttempts:
       description: Too many login attempts from this IP in the current window
       headers:
@@ -1634,7 +1729,7 @@ components:
 
     AccessToken:
       type: object
-      required: [accessToken, tokenType, expiresIn]
+      required: [accessToken, tokenType, expiresIn, refreshToken, refreshExpiresIn]
       properties:
         accessToken:
           type: string
@@ -1647,12 +1742,40 @@ components:
         expiresIn:
           type: integer
           const: 900
-          description: Seconds until the token expires
+          description: Seconds until the access token expires
           examples: [900]
+        refreshToken:
+          type: string
+          description: >-
+            Opaque refresh token (48 random bytes, Base64URL, 64 characters).
+            It is not a JWT and the API stores only its SHA-256. Send it in the
+            JSON body of POST /api/auth/refresh or POST /api/auth/logout.
+          examples: [cTwAUZ4J7R8PMnrqUSr6GArpXavLgDoReARbInPVC0RKo6KqKUQOI0FiMOeg1NNR]
+        refreshExpiresIn:
+          type: integer
+          description: >-
+            Seconds until the refresh token expires (604800 = 7 days by
+            default; REFRESH_TOKEN_TTL_DAYS changes it)
+          examples: [604800]
       examples:
         - accessToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwicm9sZSI6IkFETUlOIn0.signature
           tokenType: Bearer
           expiresIn: 900
+          refreshToken: cTwAUZ4J7R8PMnrqUSr6GArpXavLgDoReARbInPVC0RKo6KqKUQOI0FiMOeg1NNR
+          refreshExpiresIn: 604800
+
+    RefreshTokenInput:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken:
+          type: string
+          description: >-
+            Opaque refresh token from data.refreshToken of a login or refresh
+            response. Missing, empty, non-string or unknown fields are 400.
+          examples: [cTwAUZ4J7R8PMnrqUSr6GArpXavLgDoReARbInPVC0RKo6KqKUQOI0FiMOeg1NNR]
+      examples:
+        - refreshToken: cTwAUZ4J7R8PMnrqUSr6GArpXavLgDoReARbInPVC0RKo6KqKUQOI0FiMOeg1NNR
 
     Patient:
       type: object
