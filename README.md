@@ -11,7 +11,7 @@
 ![Node.js](https://img.shields.io/badge/Node.js-26.x_LTS-5FA04E?style=for-the-badge&logo=nodedotjs&logoColor=white)
 ![JavaScript](https://img.shields.io/badge/JavaScript-ES_Modules-F7DF1E?style=for-the-badge&logo=javascript&logoColor=black)
 ![JWT](https://img.shields.io/badge/JWT-HS256-000000?style=for-the-badge&logo=jsonwebtokens&logoColor=white)
-![OpenAPI](https://img.shields.io/badge/Swagger-OpenAPI_3.0-85EA2D?style=for-the-badge&logo=swagger&logoColor=black)
+![OpenAPI](https://img.shields.io/badge/Swagger-OpenAPI_3.2-85EA2D?style=for-the-badge&logo=swagger&logoColor=black)
 
 </div>
 
@@ -43,7 +43,11 @@
 5. [Obtener información del usuario autenticado](#5-obtener-información-del-usuario-autenticado)
 6. [Seguridad basada en OWASP Top 10 para REST Security](#6-seguridad-basada-en-owasp-top-10-para-rest-security)
 7. [Tarea 015: Autenticación y autorización en Hospital API](#7-tarea-015-autenticación-y-autorización-en-hospital-api)
-8. [Referencias](#8-referencias)
+8. [Guía de uso de la API](#8-guía-de-uso-de-la-api)
+9. [Swagger UI](#9-swagger-ui)
+10. [Tecnologías](#10-tecnologías)
+11. [DER y relaciones](#11-der-y-relaciones)
+12. [Referencias](#12-referencias)
 
 ---
 
@@ -589,7 +593,10 @@ export const openApiSpec = {
 };
 ```
 
-**Flujo de verificación en Swagger UI (`/api/docs`):**
+> [!NOTE]
+> El ejemplo de arriba es material de la clase. El contrato real de este repositorio vive en [`docs/openapi.yaml`](docs/openapi.yaml) (**OpenAPI 3.2.1**) y se sirve en `/openapi.yaml`; la interfaz interactiva está en `/docs` (ver [§9](#9-swagger-ui)).
+
+**Flujo de verificación en Swagger UI (`/docs`):**
 
 1. Ejecutar `POST /api/auth/login` con las credenciales de prueba y copiar el valor `accessToken`.
 2. Hacer clic en el botón **Authorize** (candado superior derecho en Swagger UI) y pegar el token (sin escribir la palabra `Bearer`, Swagger la antepone automáticamente en esquemas `type: "http", scheme: "bearer"`).
@@ -660,7 +667,464 @@ sequenceDiagram
 
 ---
 
-## 8. Referencias
+## 8. Guía de uso de la API
+
+Esta sección es el camino corto: levantar **Hospital API**, autenticarse y hacer la primera petición. La guía operativa completa —variables de entorno, Postman/Newman, tests y checklist— está en [`docs/guia-ejecucion.md`](docs/guia-ejecucion.md).
+
+### Requisitos
+
+| Requisito                          | Detalle                                                                                                                                                                                                      |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Node.js 22 LTS o superior**      | Hace falta para ejecutar el proyecto sin transpilar: ES Modules, `node --watch`, `node --test` y `node --env-file`. El badge del encabezado menciona `26.x LTS`; el mínimo real es 22 LTS (esta suite se corre sobre Node.js 24). |
+| **Docker con Compose v2**          | Levanta PostgreSQL `16.15` en el contenedor `hospitaldb` según [`docker-compose.yaml`](docker-compose.yaml). Los datos quedan en `./postgres`. Usar `docker compose` (plugin de Docker), no el `docker-compose` viejo. |
+| **`curl` u otro cliente HTTP**     | Para los ejemplos de esta sección. También sirven **Swagger UI** (§9), **Postman** o la colección de **Newman** de `docs/postman/`.                                                                              |
+
+PostgreSQL no se instala en el host: corre en el contenedor y se conecta por `127.0.0.1:5432`.
+
+### Puesta en marcha
+
+1. **Crear los archivos de entorno locales** a partir de las plantillas versionadas (los reales están ignorados por Git):
+
+   ```bash
+   cp .env.example .env
+   cp .env.test.example .env.test
+   ```
+
+   - `DB_PASSWORD`: la misma en ambos archivos (es la contraseña del contenedor PostgreSQL local).
+   - `JWT_SECRET`: **distinto** en cada archivo y de **32 caracteres como mínimo**; es el secreto HS256 con el que se firman los Access Tokens. Para generar uno:
+
+     ```bash
+     node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
+     ```
+
+   Sin `JWT_SECRET` (o con menos de 32 caracteres) el servidor no arranca: `Failed to start server: Missing required environment variable: JWT_SECRET`.
+
+2. **Instalar dependencias, levantar la base, crear el esquema con datos de prueba y arrancar el servidor**:
+
+   ```bash
+   npm install
+   docker compose up -d --wait
+   npm run db:reset
+   npm run dev
+   ```
+
+3. **Comprobar que responde**:
+
+   ```bash
+   curl http://localhost:3000/api/health
+   # {"status":"ok"}
+   ```
+
+> [!WARNING]
+> `npm run db:reset` ejecuta `sync({ force: true })`: **borra todas las tablas y los tipos ENUM nativos** de la base configurada en `.env` (`hospitaldb`) y después siembra las 5 especialidades y los 3 usuarios de prueba. Para actualizar el esquema sin borrar datos: `npm run db:sync`; para sembrar el catálogo y los usuarios sin tocar lo existente: `npm run db:seed`.
+
+### Scripts de npm
+
+Definidos en [`package.json`](package.json):
+
+| Comando            | Qué ejecuta                                                                              | Base que usa                  | Cuándo usarlo                                                              |
+| ------------------ | ---------------------------------------------------------------------------------------- | ----------------------------- | -------------------------------------------------------------------------- |
+| `npm run dev`      | `node --watch src/server.js`                                                             | `.env` → `hospitaldb`         | Desarrollo local con recarga automática al guardar un archivo               |
+| `npm start`        | `node src/server.js`                                                                     | `.env` → `hospitaldb`         | Ejecución estándar, sin recarga                                            |
+| `npm run db:sync`  | `node scripts/sync.js` (ENUMs + `sync({ alter: true })`)                                  | `.env` → `hospitaldb`         | Crear o actualizar tablas sin vaciar registros                              |
+| `npm run db:seed`  | `node scripts/seed.js` (5 especialidades + 3 usuarios, idempotente)                       | `.env` → `hospitaldb`         | Sembrar datos de prueba sin borrar nada                                    |
+| `npm run db:reset` | `node scripts/sync.js --force && node scripts/seed.js`                                    | `.env` → `hospitaldb`         | Recrear todo desde cero (**borra datos**)                                  |
+| `npm test`         | `node --env-file=.env.test --test --test-concurrency=1 "test/**/*.test.js"`                | `.env.test` → `hospital_test` | Suite de integración aislada (nunca toca la base de desarrollo)             |
+
+### Usuarios de prueba
+
+[`scripts/seed.js`](scripts/seed.js) crea un usuario por rol con la contraseña guardada como hash bcrypt (`$2b$12$…`), nunca en texto plano:
+
+| Email                         | Contraseña         | Rol            |
+| ----------------------------- | ------------------ | -------------- |
+| `admin@hospital.local`        | `Admin123!`        | `ADMIN`        |
+| `doctor@hospital.local`       | `Doctor123!`       | `DOCTOR`       |
+| `receptionist@hospital.local` | `Receptionist123!` | `RECEPTIONIST` |
+
+> [!CAUTION]
+> Estas credenciales son **solo para desarrollo y tests**. Nunca las uses en un entorno real: viven en el repositorio porque el script que las siembra es parte del material de la clase.
+
+### Autenticación paso a paso
+
+Todos los recursos exigen `Authorization: Bearer <accessToken>` salvo `GET /api/health` y `POST /api/auth/login`. El token es un JWT firmado con **HS256**, `iss: hospital-api`, `aud: hospital-clients` y `expiresIn: 900` (15 minutos).
+
+1. **Iniciar sesión** y leer el `accessToken`:
+
+   ```bash
+   curl -s -X POST http://localhost:3000/api/auth/login \
+     -H 'Content-Type: application/json' \
+     -d '{"email":"admin@hospital.local","password":"Admin123!"}'
+   ```
+
+   ```json
+   {
+     "data": {
+       "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+       "tokenType": "Bearer",
+       "expiresIn": 900
+     }
+   }
+   ```
+
+2. **Guardar el token en una variable de shell** (sin copiar y pegar):
+
+   ```bash
+   TOKEN=$(curl -s -X POST http://localhost:3000/api/auth/login \
+     -H 'Content-Type: application/json' \
+     -d '{"email":"admin@hospital.local","password":"Admin123!"}' \
+     | node -e 'process.stdin.on("data", (d) => console.log(JSON.parse(d).data.accessToken))')
+   ```
+
+3. **Consultar el perfil autenticado** (`GET /api/auth/me` lee `name`, `email` y `role` de la base, no del token):
+
+   ```bash
+   curl -s http://localhost:3000/api/auth/me -H "Authorization: Bearer $TOKEN"
+   # {"data":{"id":1,"name":"Admin Hospital","email":"admin@hospital.local","role":"ADMIN"}}
+   ```
+
+4. **Consumir un recurso protegido**:
+
+   ```bash
+   curl -s http://localhost:3000/api/specialties -H "Authorization: Bearer $TOKEN"
+   # {"data":[{"id":1,"name":"Cardiología",...}, ...]}
+   ```
+
+5. **Ver los tres errores de autorización** (el cuerpo es siempre `{ "error": { "code", "message" } }`):
+
+   ```bash
+   # Sin token: 401
+   curl -s -w ' %{http_code}\n' http://localhost:3000/api/patients
+   # {"error":{"code":"UNAUTHENTICATED","message":"Authentication token is required"}} 401
+
+   # Token alterado o vencido: 401
+   curl -s -w ' %{http_code}\n' http://localhost:3000/api/patients \
+     -H "Authorization: Bearer abc.def.ghi"
+   # {"error":{"code":"INVALID_TOKEN","message":"Invalid or expired token"}} 401
+
+   # Rol sin permiso: 403 (DOCTOR no puede crear pacientes)
+   DOCTOR_TOKEN=$(curl -s -X POST http://localhost:3000/api/auth/login \
+     -H 'Content-Type: application/json' \
+     -d '{"email":"doctor@hospital.local","password":"Doctor123!"}' \
+     | node -e 'process.stdin.on("data", (d) => console.log(JSON.parse(d).accessToken))')
+   curl -s -w ' %{http_code}\n' -X POST http://localhost:3000/api/patients \
+     -H "Authorization: Bearer $DOCTOR_TOKEN" -H 'Content-Type: application/json' -d '{}'
+   # {"error":{"code":"FORBIDDEN","message":"Insufficient permissions"}} 403
+   ```
+
+   El header `x-user-role` **no** otorga ningún permiso: el rol sale siempre del token verificado.
+
+### Matriz de roles
+
+Los roles son un ENUM nativo de PostgreSQL (`user_role`): `ADMIN`, `DOCTOR` y `RECEPTIONIST`. Los grupos se declaran a mano en [`src/config/roles.js`](src/config/roles.js) —`STAFF` = los tres, `ADMIN_RECEPTION` = `ADMIN` + `RECEPTIONIST`, `ADMIN_ONLY` = `ADMIN`— y cada router los aplica con `authorize(...)`.
+
+| Recurso                                  | Lectura (`GET /`, `/search`, `/:id`) | `POST` / `PATCH`                                   | `DELETE` |
+| ---------------------------------------- | ------------------------------------ | -------------------------------------------------- | -------- |
+| `/api/specialties`                       | `ADMIN`, `DOCTOR`, `RECEPTIONIST`    | —                                                  | —        |
+| `/api/patients`                          | `ADMIN`, `DOCTOR`, `RECEPTIONIST`    | `ADMIN`, `RECEPTIONIST`                            | `ADMIN`  |
+| `/api/doctors`                           | `ADMIN`, `DOCTOR`, `RECEPTIONIST`    | `ADMIN`                                            | `ADMIN`  |
+| `/api/nurses`                            | `ADMIN`, `DOCTOR`, `RECEPTIONIST`    | `ADMIN`                                            | `ADMIN`  |
+| `/api/appointments`                      | `ADMIN`, `DOCTOR`, `RECEPTIONIST`    | `ADMIN`, `RECEPTIONIST` (incluye cancelar con `PATCH`) | `ADMIN`  |
+| `/api/users` (incluye `PATCH /:id/role`) | `ADMIN`                              | `ADMIN`                                            | `ADMIN`  |
+| `/api/auth/me`                           | Cualquier rol autenticado            | —                                                  | —        |
+
+El orden de los middlewares importa: `authenticate` y `authorize` van **antes** de `validateId`, `validateBody` y `validateQuery`, así que un pedido sin permiso recibe `401`/`403` y nunca un `400`/`404` que revele si el recurso existe.
+
+### Endpoints
+
+Las **36 operaciones** del contrato [`docs/openapi.yaml`](docs/openapi.yaml) (OpenAPI 3.2.1), con los roles de la matriz:
+
+| Método   | Ruta                          | Roles permitidos                          |
+| -------- | ----------------------------- | ----------------------------------------- |
+| `GET`    | `/api/health`                 | Público                                   |
+| `POST`   | `/api/auth/login`             | Público                                   |
+| `GET`    | `/api/auth/me`                | Cualquier rol autenticado                 |
+| `GET`    | `/api/users`                  | `ADMIN`                                   |
+| `POST`   | `/api/users`                  | `ADMIN`                                   |
+| `GET`    | `/api/users/search`           | `ADMIN`                                   |
+| `GET`    | `/api/users/{id}`             | `ADMIN`                                   |
+| `PATCH`  | `/api/users/{id}`             | `ADMIN`                                   |
+| `DELETE` | `/api/users/{id}`             | `ADMIN`                                   |
+| `PATCH`  | `/api/users/{id}/role`        | `ADMIN`                                   |
+| `GET`    | `/api/patients`               | `ADMIN`, `DOCTOR`, `RECEPTIONIST`         |
+| `POST`   | `/api/patients`               | `ADMIN`, `RECEPTIONIST`                   |
+| `GET`    | `/api/patients/search`        | `ADMIN`, `DOCTOR`, `RECEPTIONIST`         |
+| `GET`    | `/api/patients/{id}`          | `ADMIN`, `DOCTOR`, `RECEPTIONIST`         |
+| `PATCH`  | `/api/patients/{id}`          | `ADMIN`, `RECEPTIONIST`                   |
+| `DELETE` | `/api/patients/{id}`          | `ADMIN`                                   |
+| `GET`    | `/api/specialties`            | `ADMIN`, `DOCTOR`, `RECEPTIONIST`         |
+| `GET`    | `/api/specialties/{id}`       | `ADMIN`, `DOCTOR`, `RECEPTIONIST`         |
+| `GET`    | `/api/doctors`                | `ADMIN`, `DOCTOR`, `RECEPTIONIST`         |
+| `POST`   | `/api/doctors`                | `ADMIN`                                   |
+| `GET`    | `/api/doctors/search`         | `ADMIN`, `DOCTOR`, `RECEPTIONIST`         |
+| `GET`    | `/api/doctors/{id}`           | `ADMIN`, `DOCTOR`, `RECEPTIONIST`         |
+| `PATCH`  | `/api/doctors/{id}`           | `ADMIN`                                   |
+| `DELETE` | `/api/doctors/{id}`           | `ADMIN`                                   |
+| `GET`    | `/api/nurses`                 | `ADMIN`, `DOCTOR`, `RECEPTIONIST`         |
+| `POST`   | `/api/nurses`                 | `ADMIN`                                   |
+| `GET`    | `/api/nurses/search`          | `ADMIN`, `DOCTOR`, `RECEPTIONIST`         |
+| `GET`    | `/api/nurses/{id}`            | `ADMIN`, `DOCTOR`, `RECEPTIONIST`         |
+| `PATCH`  | `/api/nurses/{id}`            | `ADMIN`                                   |
+| `DELETE` | `/api/nurses/{id}`            | `ADMIN`                                   |
+| `GET`    | `/api/appointments`           | `ADMIN`, `DOCTOR`, `RECEPTIONIST`         |
+| `POST`   | `/api/appointments`           | `ADMIN`, `RECEPTIONIST`                   |
+| `GET`    | `/api/appointments/search`    | `ADMIN`, `DOCTOR`, `RECEPTIONIST`         |
+| `GET`    | `/api/appointments/{id}`      | `ADMIN`, `DOCTOR`, `RECEPTIONIST`         |
+| `PATCH`  | `/api/appointments/{id}`      | `ADMIN`, `RECEPTIONIST` (cancelar: `{ "status": "CANCELLED" }`) |
+| `DELETE` | `/api/appointments/{id}`      | `ADMIN`                                   |
+
+Rutas con `/search` declaradas **antes** de `/:id`: si se invirtiera el orden, `search` se leería como un id y respondería `INVALID_ID`.
+
+### Formato de las respuestas
+
+| Caso                         | Cuerpo                                                                  |
+| ---------------------------- | ----------------------------------------------------------------------- |
+| Éxito (`200`, `201`)         | `{ "data": ... }` — un objeto en detalle/alta, un array en los listados |
+| Éxito sin contenido (`204`)  | Sin cuerpo (los `DELETE`)                                               |
+| Error (`4xx`, `5xx`)         | `{ "error": { "code": "...", "message": "...", "details": [...]? } }`  |
+
+`details` solo aparece en los `400 VALIDATION_ERROR` y trae el listado de mensajes de validación (DTO de Yup o modelo de Sequelize). Los errores `5xx` **nunca** devuelven el mensaje interno: siempre `{ "error": { "code": "INTERNAL_ERROR", "message": "Unexpected server error" } }` y el detalle queda en el log del servidor. Las altas responden `201` con el `data` del recurso creado y la cabecera `Location` (`/api/patients/7`, por ejemplo).
+
+### Códigos de error
+
+Los códigos se arman en [`src/middlewares/error.middleware.js`](src/middlewares/error.middleware.js), en los controladores y en [`src/middlewares/auth.middleware.js`](src/middlewares/auth.middleware.js):
+
+| HTTP  | Código                                                                                                  | Cuándo                                                                                       |
+| ----- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `400` | `VALIDATION_ERROR`                                                                                      | El DTO de Yup o el modelo rechazan los datos (`details` lista los motivos)                     |
+| `400` | `INVALID_ID`                                                                                            | El `:id` de la ruta no es un entero positivo                                                  |
+| `400` | `INVALID_JSON`                                                                                          | El cuerpo no es JSON válido (`express.json`)                                                  |
+| `400` | `INVALID_REFERENCE`                                                                                     | Una FK enviada no existe (por ejemplo `specialtyId` de un médico)                             |
+| `401` | `UNAUTHENTICATED`                                                                                       | Falta el header, el esquema no es `Bearer`, o el usuario del token ya no existe o está inactivo |
+| `401` | `INVALID_TOKEN`                                                                                         | Firma, `alg`, `iss`, `aud` incorrectos, token vencido o mal formado                           |
+| `401` | `INVALID_CREDENTIALS`                                                                                   | Login con email inexistente, contraseña incorrecta o usuario inactivo (mismo cuerpo para los tres) |
+| `403` | `FORBIDDEN`                                                                                             | Token válido con un rol fuera de la matriz                                                    |
+| `404` | `USER_NOT_FOUND`, `SPECIALTY_NOT_FOUND`, `PATIENT_NOT_FOUND`, `DOCTOR_NOT_FOUND`, `NURSE_NOT_FOUND`, `APPOINTMENT_NOT_FOUND` | El recurso pedido no existe            |
+| `404` | `ROUTE_NOT_FOUND`                                                                                       | La ruta no existe                                                                             |
+| `409` | `EMAIL_TAKEN`                                                                                           | `users.email` repetido en alta o `PATCH`                                                      |
+| `409` | `DOCUMENT_NUMBER_TAKEN`                                                                                 | `patients.document_number` repetido                                                           |
+| `409` | `LICENSE_NUMBER_TAKEN`                                                                                 | `doctors.license_number` o `nurses.license_number` repetido                                    |
+| `409` | `SPECIALTY_NAME_TAKEN`                                                                                  | `specialties.name` repetido                                                                   |
+| `409` | `DOCTOR_SLOT_TAKEN`                                                                                     | Ya hay un turno de ese médico en ese horario (índice `appointments_doctor_slot_unique`)        |
+| `409` | `APPOINTMENT_ALREADY_CANCELLED`                                                                         | Se intenta cancelar un turno ya cancelado                                                     |
+| `409` | `PATIENT_HAS_APPOINTMENTS` / `DOCTOR_HAS_APPOINTMENTS`                                                  | Se intenta borrar un paciente o médico con turnos (`ON DELETE RESTRICT`)                       |
+| `409` | `DUPLICATE_VALUE`                                                                                       | Respaldo genérico para un valor único repetido cuando la constraint no tiene un código propio    |
+| `429` | `TOO_MANY_REQUESTS`                                                                                     | Se superó el límite de intentos de login                                                      |
+| `500` | `INTERNAL_ERROR`                                                                                        | Error no esperado: el detalle queda en el log, no en la respuesta                             |
+
+### Límite de intentos y cabeceras de seguridad
+
+- **Login**: `POST /api/auth/login` acepta **10 intentos cada 15 minutos por IP** (configurable con `LOGIN_RATE_LIMIT_MAX` y `LOGIN_RATE_LIMIT_WINDOW_MS`). Cuentan todos los intentos, también los fallidos. El intento 11 responde `429 TOO_MANY_REQUESTS` con las cabeceras `RateLimit-Policy`, `RateLimit` y `Retry-After`. El resto de las rutas no tiene límite y el contador vive en memoria (se reinicia al terminar la ventana o al reiniciar el servidor).
+- **Cabeceras**: `helmet` agrega a todas las respuestas `Content-Security-Policy`, `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: no-referrer`, entre otras, y `X-Powered-By` no se envía. Se ven con `curl -I http://localhost:3000/api/health`. El detalle y la justificación de la CSP están en [`docs/tarea-015/issue-07-hardening-owasp.md`](docs/tarea-015/issue-07-hardening-owasp.md).
+
+### Más detalle
+
+| Documento                                                                                    | Contenido                                                                                  |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| [`docs/guia-ejecucion.md`](docs/guia-ejecucion.md)                                            | Puesta en marcha, variables de entorno, scripts, Postman/Newman, tests y checklist          |
+| [`docs/postman/`](docs/postman/)                                                              | Colección de Postman v2.1 (70 solicitudes) y entorno `Local` para el Collection Runner o Newman |
+| [`docs/tarea-015/issue-05-proteger-recursos.md`](docs/tarea-015/issue-05-proteger-recursos.md) | Matriz de roles operación por operación, con un token por rol                               |
+| [`docs/tarea-015/issue-06-openapi-bearer.md`](docs/tarea-015/issue-06-openapi-bearer.md)       | `bearerAuth` en el contrato y el flujo de **Authorize** en Swagger UI                       |
+| [`docs/tarea-015/issue-07-hardening-owasp.md`](docs/tarea-015/issue-07-hardening-owasp.md)     | `helmet`, CSP compatible con Swagger UI y límite de intentos de login                       |
+
+<sub>[⬆ Volver al índice](#contenido)</sub>
+
+---
+
+## 9. Swagger UI
+
+La API sirve el contrato **OpenAPI 3.2.1** de [`docs/openapi.yaml`](docs/openapi.yaml) y una interfaz **Swagger UI** estática (`swagger-ui-dist`) desde la propia app: no hay build ni servidor aparte.
+
+### Cómo verla
+
+1. Arrancar el servidor: `npm run dev`.
+2. Abrir [http://localhost:3000/docs](http://localhost:3000/docs). La ruta redirige con `301` a `/docs/` (la barra final es necesaria: el `index.html` de `swagger-ui-dist` carga sus assets con rutas relativas).
+3. El contrato crudo queda en [http://localhost:3000/openapi.yaml](http://localhost:3000/openapi.yaml) para descargarlo o pasarlo a otra herramienta.
+
+Se ven las **36 operaciones** agrupadas por tag (`Health`, `Auth`, `Users`, `Patients`, `Doctors`, `Nurses`, `Appointments`, `Specialties`). El contrato declara el esquema `bearerAuth` (`type: http`, `scheme: bearer`, `bearerFormat: JWT`) a nivel global, así que arriba a la derecha aparece el botón **Authorize** y las 34 operaciones protegidas muestran un candado. Solo `GET /api/health` y `POST /api/auth/login` son públicas.
+
+### Autenticarse en Swagger UI (Authorize)
+
+1. Desplegar `POST /api/auth/login` → **Try it out** → **Execute** con el cuerpo de ejemplo (`admin@hospital.local` / `Admin123!`). La respuesta `200` trae `data.accessToken`.
+2. Copiar **solo** el valor del token (sin comillas).
+3. Pulsar **Authorize** (candado de arriba a la derecha), pegar el token en el campo `Value` de `bearerAuth` **sin escribir `Bearer`** (Swagger UI arma `Authorization: Bearer <token>` por su cuenta) → **Authorize** → **Close**. Los candados quedan cerrados.
+4. Probar `GET /api/auth/me` con **Try it out** → **Execute**: `200` con `{ "data": { "id", "name", "email", "role" } }`.
+5. Para "desloguearse": **Authorize** → **Logout**.
+
+> [!TIP]
+> El token vence a los 15 minutos. Si una operación responde `401` con `code: "INVALID_TOKEN"`, repetir el login y volver a autorizar. El **Logout** de Swagger UI solo olvida el token en el navegador: no hay sesión del lado del servidor que cerrar.
+
+### Qué se ve cuando falta permiso
+
+| Situación                                     | Respuesta en Swagger UI                                                                            |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Sin autorizar (o después de **Logout**)       | `401 { "error": { "code": "UNAUTHENTICATED", "message": "Authentication token is required" } }`   |
+| Token vencido o alterado                      | `401 { "error": { "code": "INVALID_TOKEN", "message": "Invalid or expired token" } }`            |
+| Token válido con rol fuera de la matriz       | `403 { "error": { "code": "FORBIDDEN", "message": "Insufficient permissions" } }`                |
+
+Ejemplo del `403`: entrar con `doctor@hospital.local` / `Doctor123!` y ejecutar `POST /api/patients`. Cada operación documenta su `401` y su `403` (salvo `GET /api/auth/me`, que acepta cualquier rol y solo documenta `401`) y su descripción indica `Allowed roles: …`.
+
+### Ver el contrato sin levantar el servidor
+
+- Abrir [`docs/openapi.yaml`](docs/openapi.yaml) con cualquier editor, o
+- pegar su contenido en [https://editor.swagger.io](https://editor.swagger.io) para renderizarlo en el navegador sin backend, o
+- validarlo por consola: `npx @redocly/cli lint docs/openapi.yaml`.
+
+> [!NOTE]
+> **Red local y CSP.** Swagger UI funciona igual abriéndola por `http` desde otra máquina de la LAN (`http://<IP>:3000/docs/`): la Content-Security-Policy de `helmet` se sirve sin `upgrade-insecure-requests`, así que el navegador no reescribe los assets ni el **Try it out** a `https`. La interfaz tampoco muestra el badge del validador externo (`validatorUrl: "none"`), para no pedirle una imagen a `validator.swagger.io` ni enviarle la URL del contrato.
+
+<sub>[⬆ Volver al índice](#contenido)</sub>
+
+---
+
+## 10. Tecnologías
+
+Versiones **instaladas** (tomadas de `package-lock.json`; `package.json` las declara con rangos `^`):
+
+| Tecnología                  | Versión   | Para qué se usa en esta API                                                        |
+| --------------------------- | --------- | ---------------------------------------------------------------------------------- |
+| **Node.js**                 | 22 LTS o superior (probado con 24.21.0) | Runtime: ES Modules, servidor HTTP, scripts y suite de tests |
+| **Express**                 | 5.3.0     | Framework HTTP: routers por recurso, middlewares y manejo centralizado de errores   |
+| **Sequelize**               | 6.37.8    | ORM: modelos, asociaciones, validaciones y `sync`                                   |
+| **PostgreSQL**              | 16.15     | Base de datos relacional (imagen `postgres:16.15` en `docker-compose.yaml`)         |
+| **pg**                      | 8.23.1    | Driver de PostgreSQL que usa Sequelize                                              |
+| **pg-hstore**               | 2.3.4     | Serialización de columnas `hstore` que Sequelize espera del driver                  |
+| **bcrypt**                  | 6.0.0     | Hash adaptativo de contraseñas (`SALT_ROUNDS = 12`) y verificación en el login       |
+| **jsonwebtoken**            | 9.0.3     | Firma y verificación de los Access Tokens (HS256, `iss`, `aud`, `exp`)               |
+| **Yup**                     | 1.7.1     | DTOs de entrada y de query en el borde HTTP                                         |
+| **cors**                    | 2.8.6     | Orígenes permitidos (`CORS_ORIGIN`, por defecto `http://localhost:5173`)             |
+| **helmet**                  | 8.3.0     | Cabeceras de seguridad (CSP, HSTS, `nosniff`, `X-Frame-Options`, ...)                |
+| **express-rate-limit**      | 8.7.5     | Límite de intentos en `POST /api/auth/login` (`429`)                                |
+| **dotenv**                  | 18.0.10   | Carga de variables de entorno desde `.env` / `.env.test`                            |
+| **swagger-ui-dist**         | 5.36.0    | Archivos estáticos de Swagger UI servidos en `/docs/`                               |
+| **OpenAPI**                 | 3.2.1     | Contrato del API en [`docs/openapi.yaml`](docs/openapi.yaml), servido en `/openapi.yaml` |
+| **Docker Compose**          | Compose v2 | Contenedor `hospitaldb` con PostgreSQL y volumen local `./postgres`                |
+| **`node:test`**             | Incluido en Node.js | Runner de la suite de integración                                         |
+| **supertest**               | 7.3.2     | Cliente HTTP de los tests: monta `createApp()` sin abrir el puerto 3000             |
+| **yaml**                    | 2.9.1     | Parseo del contrato OpenAPI en `test/openapi.test.js` (dependencia de desarrollo)    |
+| **Postman / Newman**        | Colección v2.1 | `docs/postman/`: 70 solicitudes ejecutables en Postman o con `npx newman`      |
+
+> [!NOTE]
+> `yaml`, `supertest` y la colección de Postman no forman parte del runtime de la API: solo se usan para probarla. Las dependencias de desarrollo (`supertest`, `yaml`) hacen falta para `npm test`; la colección de Postman se ejecuta con `npx newman`, que no es una dependencia del proyecto.
+
+<sub>[⬆ Volver al índice](#contenido)</sub>
+
+---
+
+## 11. DER y relaciones
+
+> [!NOTE]
+> Esta sección retoma el **DER de la Clase 8** ([`node-fullstack-clase-08` § 3.3](https://github.com/aduartekopiustech/node-fullstack-clase-08#33-der-y-relaciones)) y lo actualiza con los cambios de la Tarea 015: los roles nuevos y el estado activo del usuario.
+
+**DER** (Diagrama Entidad-Relación) es la foto del esquema: qué tablas existen, qué columnas tienen y cómo se conectan. Se lee de las claves: la **PK** identifica, la **FK** referencia y la **UK** garantiza unicidad.
+
+```mermaid
+erDiagram
+    USERS {
+        int id PK
+        varchar name
+        varchar email UK
+        varchar password "NOT NULL — guarda el hash bcrypt"
+        user_role role "NOT NULL — sin default"
+        boolean is_active "NOT NULL DEFAULT true"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    SPECIALTIES {
+        int id PK
+        varchar name UK
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    PATIENTS {
+        int id PK
+        varchar first_name
+        varchar last_name
+        varchar document_number UK
+        date birth_date
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    DOCTORS {
+        int id PK
+        varchar first_name
+        varchar last_name
+        varchar license_number UK
+        int specialty_id FK
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    NURSES {
+        int id PK
+        varchar first_name
+        varchar last_name
+        varchar license_number UK
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    APPOINTMENTS {
+        int id PK
+        int patient_id FK
+        int doctor_id FK
+        timestamptz scheduled_at
+        int duration_minutes "DEFAULT 30"
+        varchar reason "NULL"
+        appointment_status status "DEFAULT SCHEDULED"
+        timestamptz cancelled_at "NULL"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    SPECIALTIES ||--o{ DOCTORS : "agrupa"
+    PATIENTS ||--o{ APPOINTMENTS : "agenda"
+    DOCTORS ||--o{ APPOINTMENTS : "atiende"
+```
+
+**Qué cambió respecto de la Clase 8**
+
+- `users.role` dejó de ser `ROLE_USER` / `ROLE_ADMIN` y ahora es `ADMIN` / `DOCTOR` / `RECEPTIONIST`, **sin valor por defecto**: el rol se elige explícitamente al crear el usuario y un rol fuera del ENUM devuelve `400`.
+- `users.is_active` es nueva (`boolean NOT NULL DEFAULT true`): un usuario inactivo conserva sus datos pero no puede iniciar sesión (`401 INVALID_CREDENTIALS`) ni usar un token emitido antes de la baja (`401 UNAUTHENTICATED` en `/api/auth/me`).
+
+El resto del esquema —`specialties`, `patients`, `doctors`, `nurses`, `appointments`, sus FK con `ON DELETE RESTRICT` y los índices únicos— no cambió en esta tarea.
+
+**Cómo leerlo**
+
+| Símbolo    | Significado                                                       |
+| ---------- | ----------------------------------------------------------------- |
+| `PK`       | Primary key: identifica la fila, única y no nula                  |
+| `FK`       | Foreign key: referencia la PK de otra tabla                       |
+| `UK`       | Unique key: no admite repetidos, pero puede cambiar               |
+| `\|\|--o{` | Uno a cero-o-muchos: una especialidad tiene cero o muchos médicos |
+
+**Las relaciones, en palabras**
+
+| Relación                    | Cardinalidad | Regla                                                                                                        |
+| --------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------ |
+| `specialties` → `doctors`   | 1 : N        | Una especialidad agrupa muchos médicos; un médico pertenece a una                                            |
+| `patients` → `appointments` | 1 : N        | Un paciente agenda cero o muchos turnos; cada turno es de un paciente                                        |
+| `doctors` → `appointments`  | 1 : N        | Un médico atiende cero o muchos turnos; cada turno es de un médico                                           |
+| `patients` ↔ `doctors`      | N : M        | **A través de `appointments`.** No es una relación directa: siempre pasa por un turno con fecha, hora y estado |
+| `nurses` ↔ todo             | —            | Independiente en este MVP                                                                                    |
+| `users` ↔ todo              | —            | Independiente **en el DER**: no hay FK entre `users` y el personal médico. La relación es lógica (una persona con cuenta y rol) y ahora sí autoriza: el `role` del token decide qué operaciones puede llamar |
+
+> [!NOTE]
+> `password` guarda el **hash** bcrypt, no la contraseña: el DTO de salida es la frontera donde el valor deja de significar lo mismo. Ni la respuesta HTTP ni el contrato OpenAPI exponen esa columna.
+
+> [!IMPORTANT]
+> `scheduled_at` es `TIMESTAMPTZ`, no `DATE`: un turno ocurre en un instante concreto. Por eso las búsquedas por fecha usan un rango (00:00 del día → 00:00 del día siguiente) y nunca `=`.
+
+> [!TIP]
+> `ON DELETE` es parte del modelo, no un detalle del ORM. Con `RESTRICT`, borrar un paciente o un médico con turnos **falla** y la API responde `409` (`PATIENT_HAS_APPOINTMENTS` / `DOCTOR_HAS_APPOINTMENTS`): el motor avisa que dejaría datos huérfanos. Con `CASCADE` se borrarían turnos —y con ellos el registro de las cancelaciones— sin que nadie lo pidiera.
+
+<sub>[⬆ Volver al índice](#contenido)</sub>
+
+---
+
+## 12. Referencias
 
 - 📘 [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519)
 - 🛠️ [JWT.io Debugger — Inspección y verificación de tokens](https://jwt.io/)
