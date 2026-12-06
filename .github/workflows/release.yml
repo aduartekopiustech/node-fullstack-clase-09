@@ -59,10 +59,12 @@ jobs:
           set -euo pipefail
           tag="${GITHUB_REF_NAME}"
 
-          # SemVer estricto: vMAJOR.MINOR.PATCH con prerelease opcional
-          # (v1.2.3, v1.2.3-rc.1). Se rechazan ceros a la izquierda y build
-          # metadata (+...), que no representan un artefacto distinto.
-          if [[ ! "${tag}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+          # SemVer estricto (semver.org §9): vMAJOR.MINOR.PATCH y un
+          # prerelease opcional con identificadores separados por punto, nunca
+          # vacíos; un identificador numérico no lleva ceros a la izquierda
+          # (v1.2.3-0 es válido, v1.2.3-01 no). Se rechaza build metadata
+          # (+...): no representa otro artefacto.
+          if [[ ! "${tag}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$ ]]; then
             echo "::error::El tag '${tag}' no es SemVer estricto (vMAJOR.MINOR.PATCH[-prerelease])"
             exit 1
           fi
@@ -109,6 +111,35 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Artefacto inmutable (S1): una versión publicada no se reescribe. Si el
+      # tag X.Y.Z ya existe en GHCR, volver a construir lo movería a otro
+      # digest y un rollback por tag dejaría de ser reproducible. Se corta
+      # ANTES del build; el login previo evita que un paquete privado se lea
+      # como "no existe".
+      - name: Verificar que la versión no esté ya publicada
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag_ref="${IMAGE}:${VERSION}"
+
+          # `imagetools inspect` sale 0 si el tag existe. Un código distinto de
+          # 0 puede ser "no existe" (camino feliz) o un error real de red,
+          # permisos o registry: solo el primero habilita el build.
+          if output="$(docker buildx imagetools inspect "${tag_ref}" 2>&1)"; then
+            echo "::error::La versión ${VERSION} ya está publicada en GHCR (${tag_ref}): el artefacto es inmutable y no se reconstruye. Cortá un tag nuevo en main, por ejemplo el patch siguiente."
+            echo "${output}"
+            exit 1
+          fi
+
+          if ! grep -qiE 'not found|manifest unknown|404' <<<"${output}"; then
+            echo "::error::No se pudo comprobar si ${tag_ref} ya existe (error distinto de \"no encontrado\"). Se corta para no reconstruir una versión que podría estar publicada."
+            echo "${output}"
+            exit 1
+          fi
+
+          echo "${tag_ref} no existe todavía: se puede construir"
 
       # Único build de la versión. `sha-<shortsha>` deja un alias trazable
       # (útil para depurar); la referencia desplegable es el digest que devuelve
