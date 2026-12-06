@@ -346,6 +346,52 @@ describe("Immutable artifacts (S1): a version is built once", () => {
     assert.match(guard.run, /not found|manifest unknown|404/i);
   });
 
+  it("reuses the published digest when the image came from the same commit", () => {
+    const { steps } = buildJob();
+    const guard = steps.find(
+      (step) =>
+        typeof step.run === "string" &&
+        /imagetools\s+inspect/.test(step.run),
+    );
+
+    assert.ok(guard, "falta el paso de verificación de tag existente");
+    assert.equal(guard.id, "guard", "el `if` del build depende de este id");
+    // La revisión viaja como label OCI: mismo commit = mismo artefacto.
+    assert.match(guard.run, /org\.opencontainers\.image\.revision/);
+    assert.match(guard.run, /GITHUB_SHA/);
+    assert.match(guard.run, /\{\{json \.Image\}\}/);
+    assert.match(guard.run, /reuse=true/);
+    assert.match(guard.run, /digest=/);
+  });
+
+  it("makes the build step conditional on the guard's reuse output", () => {
+    const { step } = buildJob();
+
+    assert.match(String(step.if ?? ""), /steps\.guard\.outputs\.reuse\s*!=\s*'true'/);
+  });
+
+  it("takes the published digest from the build or from the reused guard", () => {
+    // Un re-run que salteó el build no tiene digest de build: si algún
+    // consumidor (release, summary) lo lee solo de `steps.build`, el release
+    // queda sin digest y el branch idempotente nunca se alcanza.
+    const strings = (value) =>
+      typeof value === "string"
+        ? [value]
+        : Object.values(Object(value)).flatMap(strings);
+    const references = stepsOf("release.yml", "build")
+      .flatMap(strings)
+      .filter((candidate) => candidate.includes("steps.build.outputs.digest"));
+
+    assert.ok(references.length > 0, "el digest debe consumirse aguas abajo");
+    for (const reference of references) {
+      assert.match(
+        reference,
+        /steps\.build\.outputs\.digest\s*\|\|\s*steps\.guard\.outputs\.digest/,
+        `${reference} no resuelve el digest reutilizado`,
+      );
+    }
+  });
+
   it("authenticates against GHCR before checking, so a private package is not read as missing", () => {
     const { index: guardIndex, steps } = findStep(
       "release.yml",
