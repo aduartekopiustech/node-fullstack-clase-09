@@ -31,6 +31,12 @@ export function createApp({ loginRateLimit } = {}) {
 
   app.disable("x-powered-by");
 
+  // Railway publica la app detrás de su proxy: hay exactamente un salto de
+  // confianza. Sin esto req.ip sería siempre la IP del proxy, el limitador de
+  // login contaría a todos los clientes como uno solo y el primer bloqueo
+  // dejaría a todo el mundo sin poder entrar.
+  app.set("trust proxy", 1);
+
   // Cabeceras de seguridad (OWASP API8). La CSP es la de helmet salvo
   // upgrade-insecure-requests: con esa directiva, al abrir /docs por http
   // desde otro host (p. ej. una IP de la LAN) el navegador pide los assets y
@@ -58,8 +64,10 @@ export function createApp({ loginRateLimit } = {}) {
 
   app.use(express.json({ limit: "100kb" }));
 
-  app.get("/api/health", async (req, res) => {
-    res.json({ status: "ok" });
+  // APP_VERSION lo inyecta el build de la imagen (Dockerfile): así un operador
+  // puede probar con qué artefacto está respondiendo la API.
+  app.get("/api/health", (req, res) => {
+    res.json({ status: "ok", version: process.env.APP_VERSION ?? "dev" });
   });
 
   app.use("/api", apiRouter);

@@ -106,7 +106,10 @@ describe("Security headers with helmet (issue #7)", () => {
     const health = await request.get("/api/health");
     const notFound = await request.get("/api/does-not-exist");
 
-    assert.deepEqual(health.body, { status: "ok" });
+    assert.deepEqual(health.body, {
+      status: "ok",
+      version: process.env.APP_VERSION ?? "dev",
+    });
     assert.deepEqual(notFound.body, {
       error: { code: "ROUTE_NOT_FOUND", message: "Route not found" },
     });
@@ -236,7 +239,10 @@ describe("Rate limit on POST /api/auth/login (issue #7)", () => {
 
     const health = await request.get("/api/health");
     assert.equal(health.status, 200);
-    assert.deepEqual(health.body, { status: "ok" });
+    assert.deepEqual(health.body, {
+      status: "ok",
+      version: process.env.APP_VERSION ?? "dev",
+    });
     assert.equal(health.headers.ratelimit, undefined);
 
     const me = await request.get("/api/auth/me").set("Authorization", `Bearer ${token}`);
@@ -268,6 +274,35 @@ describe("Rate limit on POST /api/auth/login (issue #7)", () => {
 
     assert.equal(res.status, 200);
     assert.match(res.headers.ratelimit, /^limit=3, remaining=2, reset=\d+$/);
+  });
+});
+
+describe("Railway proxy: trust proxy and per-client login limit (T1/S6)", () => {
+  it("trusts exactly one proxy hop so req.ip is the client behind Railway", () => {
+    assert.equal(createApp().get("trust proxy"), 1);
+  });
+
+  it("keys the login limit on X-Forwarded-For, not on the proxy IP", async () => {
+    const request = supertest(createApp({ loginRateLimit: { limit: 2, windowMs: 60_000 } }));
+    const attempt = (clientIp) =>
+      request
+        .post("/api/auth/login")
+        .set("X-Forwarded-For", clientIp)
+        .send({ email: "ghost@example.com", password: PASSWORD });
+
+    // Un cliente agota su ventana (límite 2).
+    assert.equal((await attempt("203.0.113.10")).status, 401);
+    assert.equal((await attempt("203.0.113.10")).status, 401);
+    const blocked = await attempt("203.0.113.10");
+    assert.equal(blocked.status, 429);
+    assert.deepEqual(blocked.body, TOO_MANY_REQUESTS_BODY);
+
+    // Otro cliente (otra IP delante del proxy) conserva su propio contador:
+    // si el limitador usara la IP del proxy, los dos compartirían el bloqueo.
+    const other = await attempt("203.0.113.20");
+    assert.equal(other.status, 401);
+    assert.deepEqual(other.body, INVALID_CREDENTIALS_BODY);
+    assert.match(other.headers.ratelimit, /^limit=2, remaining=1, reset=\d+$/);
   });
 });
 

@@ -1,0 +1,33 @@
+# Contexto de build: solo lo que la imagen necesita.
+
+# Dependencias locales (se instalan dentro de la imagen)
+node_modules
+
+# Datos y configuración del entorno local
+postgres
+docker
+docker-compose.yaml
+
+# Archivos de entorno: la configuración entra por variables de entorno, nunca
+# dentro de la imagen. El patrón cubre .env, .env.test y cualquier variante.
+.env*
+
+# Historial y metadatos de git
+.git
+.gitignore
+
+# Tests, material de la feature y documentación de curso
+test
+odd
+docs
+!docs/openapi.yaml
+README.md
+CLAUDE.md
+.atl
+.DS_Store
+
+# Artefactos del propio build y logs
+Dockerfile
+.dockerignore
+coverage
+*.log
