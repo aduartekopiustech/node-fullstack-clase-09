@@ -1,0 +1,230 @@
+# Promote: publicar un prerelease -> deploy del MISMO digest en Railway.
+#
+# Release Promotion (S1/S3/S5): la promoción no reconstruye nada. Resuelve el
+# digest que el release ya publicó, lo apunta como fuente del servicio de
+# Railway y redespliega; después verifica con un smoke test que la versión que
+# responde es la promovida.
+#
+#   GitHub Release published (prerelease -> released)   ┐
+#                                                       ├─▶ environment: production (aprobación manual)
+#   workflow_dispatch con `tag` (rollback / re-promote) ┘        │
+#                                                               ▼
+#                        railway environment edit ... source.image <imagen>@<digest>
+#                                                               ▼
+#                                       railway redeploy --from-source
+#                                                               ▼
+#                              smoke test: GET ${PRODUCTION_URL}/api/health == X.Y.Z
+#
+# Rollback: ejecutar este workflow con workflow_dispatch y el `tag` anterior
+# (p. ej. v1.2.2). El digest de esa versión sigue existiendo en GHCR, así que
+# el rollback es "re-promover" un artefacto previo, no reconstruir ni revertir
+# commits. Un tag ya existente no produce un artefacto nuevo (digest inmutable).
+name: Promote
+
+on:
+  release:
+    # `released` = un release creado como prerelease que pasa a publicado.
+    # Es el acto humano que habilita el deploy a producción.
+    types: [released]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag SemVer ya liberado, p. ej. v1.2.3 (rollback: usar la versión anterior)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Serializa las promociones a producción y nunca cancela una en curso: un
+# segundo promote espera en cola en vez de dejar el deploy a medias.
+concurrency:
+  group: promote-production
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: Deploy a Railway (production)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # GitHub Environments: `production` exige aprobación manual (required
+    # reviewers) configurada en Settings → Environments. El secret
+    # RAILWAY_TOKEN y las variables RAILWAY_*/PRODUCTION_URL se leen de ese
+    # environment, no del repositorio.
+    environment:
+      name: production
+      url: ${{ vars.PRODUCTION_URL }}
+    permissions:
+      contents: read
+      packages: read
+    env:
+      # `release` no tiene `inputs`; `workflow_dispatch` no tiene `release`.
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      RAILWAY_PROJECT_ID: ${{ vars.RAILWAY_PROJECT_ID }}
+      RAILWAY_ENVIRONMENT_ID: ${{ vars.RAILWAY_ENVIRONMENT_ID }}
+      RAILWAY_SERVICE_ID: ${{ vars.RAILWAY_SERVICE_ID }}
+      PRODUCTION_URL: ${{ vars.PRODUCTION_URL }}
+      # Project token de Railway. Debe ser de escritura: la promoción edita la
+      # configuración del servicio además de redesplegar (ver nota en el paso).
+      RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+    steps:
+      - name: Validar el tag de origen
+        id: tag
+        run: |
+          set -euo pipefail
+          # Mismo SemVer estricto que release.yml: vMAJOR.MINOR.PATCH[-prerelease].
+          if [[ ! "${TAG}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::'${TAG}' no es un tag SemVer (vMAJOR.MINOR.PATCH[-prerelease])"
+            exit 1
+          fi
+          echo "version=${TAG#v}" >> "${GITHUB_OUTPUT}"
+
+      - name: Validar la configuración del environment
+        run: |
+          set -euo pipefail
+          # Falla rápido y con un mensaje claro si falta algo del environment
+          # `production` (Settings → Environments): variables RAILWAY_*,
+          # PRODUCTION_URL y el secret RAILWAY_TOKEN. Nunca se imprime el valor.
+          missing=()
+          for name in RAILWAY_PROJECT_ID RAILWAY_ENVIRONMENT_ID RAILWAY_SERVICE_ID PRODUCTION_URL RAILWAY_TOKEN; do
+            if [ -z "${!name:-}" ]; then missing+=("${name}"); fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Faltan en el environment production: ${missing[*]}"
+            exit 1
+          fi
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Login en GHCR (solo lectura del manifiesto)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Resolver el digest, nunca reconstruir: el release ya es un artefacto
+      # inmutable y reconstruir produciría bytes distintos con la misma versión.
+      - name: Resolver el digest de la imagen sin reconstruir
+        id: digest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')/hospital-api"
+          tag_ref="${image}:${{ steps.tag.outputs.version }}"
+
+          # `imagetools inspect` lee el manifiesto publicado y devuelve el
+          # digest del índice (multiplataforma). Verificado localmente con
+          # buildx v0.38.1: `{{json .Manifest}}` -> .digest = sha256:...
+          digest="$(docker buildx imagetools inspect "${tag_ref}" --format '{{json .Manifest}}' | jq -r '.digest')"
+          if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::No se pudo resolver el digest de ${tag_ref} (obtenido: '${digest}')"
+            exit 1
+          fi
+
+          # Si el release trae el digest en el cuerpo, ambos deben coincidir:
+          # así una imagen re-etiquetada a mano no pasa desapercibida.
+          if body="$(gh release view "${TAG}" --json body -q .body 2>/dev/null)"; then
+            from_release="$(grep -o 'sha256:[0-9a-f]\{64\}' <<<"${body}" | head -n 1 || true)"
+            if [ -n "${from_release}" ] && [ "${from_release}" != "${digest}" ]; then
+              echo "::error::El digest del release (${from_release}) no coincide con el del registro (${digest})"
+              exit 1
+            fi
+          fi
+
+          ref="${image}@${digest}"
+          echo "ref=${ref}" >> "${GITHUB_OUTPUT}"
+          echo "Referencia inmutable a desplegar: ${ref}"
+
+      - name: Configurar Node 22 (para npm)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Instalar Railway CLI
+        run: |
+          set -euo pipefail
+          # Major fijado para que un cambio del CLI no rompa la promoción.
+          npm install -g @railway/cli@5
+          railway --version
+
+      # Release Promotion con artefacto inmutable: Railway no construye desde
+      # el repositorio (no hay `railway up`), solo cambia la fuente del
+      # servicio a la imagen exacta identificada por digest.
+      # Flags verificados con railway 5.59.0: `railway environment edit --help`
+      # expone `-s, --service-config <SERVICE> <PATH> <VALUE>` (ejemplo de la
+      # ayuda: `--service-config web source.image "nginx:latest"`),
+      # `-p/--project` y `-e/--environment`.
+      # Nota: `environment edit` escribe configuración; si el project token es
+      # de solo lectura, hay que usar un token con permiso de escritura (o la
+      # ruta GraphQL `serviceInstanceUpdate` + `serviceInstanceDeployV2` vía
+      # `railway api`).
+      - name: Apuntar el servicio a la imagen por digest
+        env:
+          IMAGE_REF: ${{ steps.digest.outputs.ref }}
+        run: |
+          set -euo pipefail
+          railway environment edit \
+            --project "${RAILWAY_PROJECT_ID}" \
+            --environment "${RAILWAY_ENVIRONMENT_ID}" \
+            --service-config "${RAILWAY_SERVICE_ID}" source.image "${IMAGE_REF}" \
+            --message "release ${TAG}: ${IMAGE_REF}" \
+            --json
+
+      - name: Redesplegar el servicio desde su fuente
+        run: |
+          set -euo pipefail
+          # --from-source vuelve a desplegar tomando la fuente configurada
+          # arriba (la imagen por digest); --yes evita el prompt interactivo.
+          railway redeploy \
+            --project "${RAILWAY_PROJECT_ID}" \
+            --environment "${RAILWAY_ENVIRONMENT_ID}" \
+            --service "${RAILWAY_SERVICE_ID}" \
+            --from-source \
+            --yes \
+            --json
+
+      # Smoke test acotado: la versión que responde tiene que ser la promovida.
+      # Es la prueba de que el digest desplegado es el del release.
+      - name: Smoke test (GET /api/health)
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          url="${PRODUCTION_URL%/}"
+          deadline=$(( $(date +%s) + 600 ))
+          last="(sin respuesta)"
+          while [ "$(date +%s)" -lt "${deadline}" ]; do
+            if body="$(curl -fsS --max-time 10 "${url}/api/health" 2>/dev/null)"; then
+              last="${body}"
+              if [ "$(jq -r '.version // empty' <<<"${last}")" = "${VERSION}" ]; then
+                echo "Health OK: ${url}/api/health responde version=${VERSION}"
+                exit 0
+              fi
+            fi
+            sleep 10
+          done
+          echo "::error::${url}/api/health no respondió version=${VERSION} en 10 minutos. Última respuesta: ${last}"
+          exit 1
+
+      - name: Job summary
+        if: always()
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+          IMAGE_REF: ${{ steps.digest.outputs.ref }}
+        run: |
+          {
+            echo "## Promotion → production"
+            echo ""
+            echo "| Dato | Valor |"
+            echo "| --- | --- |"
+            echo "| Tag | \`${TAG}\` |"
+            echo "| Versión | \`${VERSION}\` |"
+            echo "| Imagen | \`${IMAGE_REF:-desconocida}\` |"
+            echo "| URL | ${PRODUCTION_URL} |"
+            echo "| Resultado | ${{ job.status }} |"
+            echo ""
+            echo "Rollback: ejecutar **Promote** (\`workflow_dispatch\`) con el tag"
+            echo "de la versión anterior; se despliega el digest ya publicado."
+          } >> "${GITHUB_STEP_SUMMARY}"
