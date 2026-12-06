@@ -44,10 +44,11 @@
 6. [Seguridad basada en OWASP Top 10 para REST Security](#6-seguridad-basada-en-owasp-top-10-para-rest-security)
 7. [Tarea 015: Autenticación y autorización en Hospital API](#7-tarea-015-autenticación-y-autorización-en-hospital-api)
 8. [Guía de uso de la API](#8-guía-de-uso-de-la-api)
-9. [Swagger UI](#9-swagger-ui)
-10. [Tecnologías](#10-tecnologías)
-11. [DER y relaciones](#11-der-y-relaciones)
-12. [Referencias](#12-referencias)
+9. [Refresh token: mecanismo y consumo desde React + axios](#9-refresh-token-mecanismo-y-consumo-desde-react--axios)
+10. [Swagger UI](#10-swagger-ui)
+11. [Tecnologías](#11-tecnologías)
+12. [DER y relaciones](#12-der-y-relaciones)
+13. [Referencias](#13-referencias)
 
 ---
 
@@ -594,7 +595,7 @@ export const openApiSpec = {
 ```
 
 > [!NOTE]
-> El ejemplo de arriba es material de la clase. El contrato real de este repositorio vive en [`docs/openapi.yaml`](docs/openapi.yaml) (**OpenAPI 3.2.1**) y se sirve en `/openapi.yaml`; la interfaz interactiva está en `/docs` (ver [§9](#9-swagger-ui)).
+> El ejemplo de arriba es material de la clase. El contrato real de este repositorio vive en [`docs/openapi.yaml`](docs/openapi.yaml) (**OpenAPI 3.2.1**) y se sirve en `/openapi.yaml`; la interfaz interactiva está en `/docs` (ver [§10](#10-swagger-ui)).
 
 **Flujo de verificación en Swagger UI (`/docs`):**
 
@@ -663,6 +664,21 @@ sequenceDiagram
    - En una transacción: marcar el registro actual con `revokedAt = new Date()`, persistir un nuevo `refreshToken` y devolver un nuevo `accessToken`.
 4. **Cierre de sesión real (`POST /api/auth/logout`):** marcar `revokedAt = new Date()` en el registro correspondiente y limpiar la cookie, logrando invalidación efectiva del lado servidor.
 
+#### Implementación en este repositorio
+
+El desafío está implementado en la rama principal desde el issue [#8](https://github.com/aduartekopiustech/node-fullstack-clase-09/issues/8), con estas decisiones:
+
+- **Refresh token opaco de 48 bytes aleatorios** (`crypto.randomBytes(48).toString("base64url")`, 64 caracteres) con **7 días** de vida por defecto, configurable con `REFRESH_TOKEN_TTL_DAYS`.
+- **Solo se guarda su hash SHA-256** en la tabla `refresh_tokens` (`token_hash` único, `expires_at`, `revoked_at`): el valor en claro nunca se persiste ni se loguea.
+- **Rotación en cada refresh**: el token usado queda revocado en la misma transacción que crea el nuevo, con `SELECT … FOR UPDATE` para que dos refresh simultáneos no emitan dos pares válidos.
+- **Detección de reuso**: presentar un token ya rotado o deslogueado devuelve `401 INVALID_REFRESH_TOKEN` y revoca **todas** las sesiones del usuario (esa revocación se comitea aunque la respuesta sea `401`).
+- **Logout `204` idempotente y sin oráculo**, y `ON DELETE CASCADE` en `refresh_tokens`: borrar el usuario cierra sus sesiones.
+
+> [!IMPORTANT]
+> **Transporte: body JSON, no cookie.** A diferencia de lo que recomienda la guía de arriba, en este repositorio el refresh token viaja en el **cuerpo JSON** del login (respuesta) y de `/api/auth/refresh` y `/api/auth/logout` (request). El motivo es que la API se consume desde clientes que no son un navegador con nuestra página (Swagger UI, Postman/Newman, `curl`, un front en otro origen): con cookie haría falta `credentials: "include"`, CORS con origen explícito y `SameSite=None; Secure` para orígenes cruzados, y todo el flujo quedaría atado al navegador. **Costo asumido:** el cliente debe guardar el refresh token donde pueda leerlo (`localStorage`/memoria), así que un XSS puede robarlo; se compensa con rotación, detección de reuso y revocación total, pero **la cookie `HttpOnly` sigue siendo la opción más segura para un navegador** porque el JavaScript de la página no puede leerla. El código del cliente elige explícitamente entre memoria, `sessionStorage` y `localStorage` en [§9](#9-refresh-token-mecanismo-y-consumo-desde-react--axios).
+
+El mecanismo completo del backend, los errores que importan al cliente y la implementación de referencia con **React + axios** (interceptores, single-flight, varias pestañas, `AuthProvider`) están en [§9](#9-refresh-token-mecanismo-y-consumo-desde-react--axios).
+
 <sub>[⬆ Volver al índice](#contenido)</sub>
 
 ---
@@ -677,7 +693,7 @@ Esta sección es el camino corto: levantar **Hospital API**, autenticarse y hace
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Node.js 22 LTS o superior**      | Hace falta para ejecutar el proyecto sin transpilar: ES Modules, `node --watch`, `node --test` y `node --env-file`. El badge del encabezado menciona `26.x LTS`; el mínimo real es 22 LTS (esta suite se corre sobre Node.js 24). |
 | **Docker con Compose v2**          | Levanta PostgreSQL `16.15` en el contenedor `hospitaldb` según [`docker-compose.yaml`](docker-compose.yaml). Los datos quedan en `./postgres`. Usar `docker compose` (plugin de Docker), no el `docker-compose` viejo. |
-| **`curl` u otro cliente HTTP**     | Para los ejemplos de esta sección. También sirven **Swagger UI** (§9), **Postman** o la colección de **Newman** de `docs/postman/`.                                                                              |
+| **`curl` u otro cliente HTTP**     | Para los ejemplos de esta sección. También sirven **Swagger UI** (§10), **Postman** o la colección de **Newman** de `docs/postman/`.                                                                              |
 
 PostgreSQL no se instala en el host: corre en el contenedor y se conecta por `127.0.0.1:5432`.
 
@@ -746,9 +762,11 @@ Definidos en [`package.json`](package.json):
 
 ### Autenticación paso a paso
 
-Todos los recursos exigen `Authorization: Bearer <accessToken>` salvo `GET /api/health`, `POST /api/auth/login`, `POST /api/auth/refresh` y `POST /api/auth/logout`. El **access token** es un JWT firmado con **HS256**, `iss: hospital-api`, `aud: hospital-clients` y `expiresIn: 900` (15 minutos). Para no repetir el login cada 15 minutos, el login también entrega un **refresh token** opaco (7 días por defecto) que se canjea en `POST /api/auth/refresh` por un par nuevo.
+Todos los endpoints de la API exigen `Authorization: Bearer <accessToken>` salvo `GET /api/health`, `POST /api/auth/login`, `POST /api/auth/refresh` y `POST /api/auth/logout`. Las rutas de documentación también son públicas y se sirven sin token: `GET /docs` (con sus assets bajo `/docs/`) y el contrato `GET /openapi.yaml`. El **access token** es un JWT firmado con **HS256**, `iss: hospital-api`, `aud: hospital-clients` y `expiresIn: 900` (15 minutos). Para no repetir el login cada 15 minutos, el login también entrega un **refresh token** opaco (7 días por defecto) que se canjea en `POST /api/auth/refresh` por un par nuevo.
 
 El refresh token viaja en el **body del JSON** (decisión del issue #8), no en una cookie: sirve igual para clientes navegador, scripts y `curl`. La base guarda **solo su hash SHA-256**, nunca el valor. La variable opcional `REFRESH_TOKEN_TTL_DAYS` (entero positivo; por defecto `7`) cambia su duración y, si tiene un valor inválido, el servidor no arranca (`Failed to start server: REFRESH_TOKEN_TTL_DAYS must be a positive integer`). El detalle completo está en [`docs/tarea-015/issue-08-refresh-token.md`](docs/tarea-015/issue-08-refresh-token.md).
+
+El mecanismo (rotación, detección de reuso, qué hace el cliente ante cada código de error) y el consumo desde un frontend con **React + axios** están en [§9](#9-refresh-token-mecanismo-y-consumo-desde-react--axios).
 
 1. **Iniciar sesión** y leer el `accessToken`:
 
@@ -972,7 +990,539 @@ Los códigos se arman en [`src/middlewares/error.middleware.js`](src/middlewares
 
 ---
 
-## 9. Swagger UI
+## 9. Refresh token: mecanismo y consumo desde React + axios
+
+El desafío de [§7](#desafío-concepto-e-implementación-de-refresh-token) explica _por qué_ existen dos tokens; esta sección explica **cómo funciona el que está implementado en este repositorio** (issue [#8](https://github.com/aduartekopiustech/node-fullstack-clase-09/issues/8)) y **cómo lo consume un frontend React con axios**, que es el cliente real para el que se diseñó.
+
+### Cómo funciona el par de tokens en la API
+
+| Pieza                     | Valor en este repositorio                                                                                                                                                                 |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Access token**          | JWT firmado (HS256, `iss: hospital-api`, `aud: hospital-clients`), `expiresIn: 900` → **15 minutos**                                                                                       |
+| **Refresh token**         | Opaco: 48 bytes aleatorios en Base64URL (64 caracteres, 384 bits de entropía). **No** es un JWT: no tiene puntos ni claims                                                                  |
+| **Vida del refresh**      | 7 días (`refreshExpiresIn: 604800`, en segundos), configurable con `REFRESH_TOKEN_TTL_DAYS` (entero positivo; un valor inválido impide arrancar)                                            |
+| **Por dónde viaja**       | En el **body JSON**: lo devuelve el login, y lo reciben `/api/auth/refresh` y `/api/auth/logout`. **No** se usa cookie (decisión del issue #8, ver [§7](#desafío-concepto-e-implementación-de-refresh-token)) |
+| **Qué se guarda**         | Solo el **hash SHA-256** en `refresh_tokens.token_hash` (único e indexado). El valor en claro no se persiste ni se loguea                                                                   |
+| **Rotación**              | Cada refresh revoca el token usado e inserta el nuevo en la **misma transacción** (`SELECT … FOR UPDATE`): nunca hay dos tokens activos de la misma sesión                                  |
+| **Detección de reuso**    | Presentar un token ya revocado (rotado o deslogueado) devuelve `401 INVALID_REFRESH_TOKEN` y revoca **todas** las sesiones activas del usuario                                             |
+| **Logout**                | `POST /api/auth/logout` → `204` sin cuerpo, idempotente y sin oráculo. Revoca solo ese token: las demás sesiones siguen vivas                                                                |
+| **Baja del usuario**      | `users` → `refresh_tokens` es la **única** FK del esquema con `ON DELETE CASCADE`: un refresh token es una credencial, no un dato clínico                                                    |
+| **Rate limit**            | Solo `POST /api/auth/login` (10 intentos cada 15 minutos por IP). `/refresh` y `/logout` no llevan limitador: el token tiene 384 bits y cada refresh ya consume una sesión válida. Queda como seguimiento en el issue [#19](https://github.com/aduartekopiustech/node-fullstack-clase-09/issues/19) |
+
+La rotación es la pieza que más condiciona al frontend: **cada refresh token sirve una sola vez**. Guardar el token en una variable, en el estado de un componente o en dos pestañas a la vez y refrescar desde los dos lados no es un detalle de estilo: el segundo intento se interpreta como robo y cierra **todas** las sesiones del usuario.
+
+### Endpoints de autenticación
+
+| Operación              | Request                                                                 | Respuesta exitosa                                                                                                                                            |
+| ---------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /api/auth/login` | `{ "email": "admin@hospital.local", "password": "Admin123!" }`       | `200 { "data": { "accessToken": "eyJ…", "tokenType": "Bearer", "expiresIn": 900, "refreshToken": "cTw…", "refreshExpiresIn": 604800 } }`             |
+| `POST /api/auth/refresh` | `{ "refreshToken": "cTw…" }`                                         | `200` con **exactamente el mismo cuerpo** que el login: par nuevo, el anterior queda revocado en ese instante                                                |
+| `POST /api/auth/logout` | `{ "refreshToken": "cTw…" }`                                          | `204` sin cuerpo (también si el token no existía o ya estaba revocado)                                                                                       |
+| `GET /api/auth/me`     | Header `Authorization: Bearer <accessToken>`                            | `200 { "data": { "id": 1, "name": "Admin Hospital", "email": "admin@hospital.local", "role": "ADMIN" } }`                                            |
+
+Consecuencias directas para el cliente:
+
+- **Login y refresh devuelven el mismo shape** (`data` con los cinco campos), así que una sola función reemplaza el par en los dos casos.
+- **`/refresh` y `/logout` son públicas y no llevan `Authorization`**: se autentican con el refresh token del body. Si se les manda un access token vencido no cambia nada, porque el middleware `authenticate` no participa.
+- Un body inválido (`{}`, campo desconocido, valor que no es string) es `400 VALIDATION_ERROR`, **no** `401`: el DTO se valida antes del controlador.
+
+### Qué significa cada error para el cliente
+
+| HTTP  | `error.code`            | Cuándo lo devuelve la API                                                                     | Qué hace el frontend                                                        |
+| ----- | ----------------------- | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `401` | `UNAUTHENTICATED`       | No hay header `Authorization`, el esquema no es `Bearer`, o el usuario del token ya no existe / está inactivo | Ir a login: no hay nada que refrescar                                       |
+| `401` | `INVALID_TOKEN`         | El access token venció, está alterado, o la firma / `iss` / `aud` / `alg` no coincide          | Intentar **un** refresh y reintentar la petición original                    |
+| `401` | `INVALID_REFRESH_TOKEN` | El refresh token no existe, venció, fue revocado **o se reusó** (en ese caso además se revocan todas las sesiones) | Limpiar los tokens y volver a login                                         |
+| `401` | `INVALID_CREDENTIALS`   | Login con email inexistente, contraseña incorrecta o usuario inactivo                          | Mostrar error de credenciales; no refrescar                                  |
+| `403` | `FORBIDDEN`             | El access token es válido pero el rol no alcanza para la operación                             | Mostrar "sin permisos"; **nunca** refrescar                                  |
+| `429` | `TOO_MANY_REQUESTS`     | Se superó el límite de intentos de login                                                       | Esperar lo que indique `Retry-After`                                         |
+
+> [!IMPORTANT]
+> **Solo `INVALID_TOKEN` habilita el refresh.** Los cuatro `401` comparten el mismo formato de error, pero significan cosas distintas: refrescar ante cualquier `401` convierte un login fallido (`INVALID_CREDENTIALS`) o una sesión sin identidad (`UNAUTHENTICATED`) en un bucle de refreshes. Y un `403` no se arregla con un token nuevo: el rol no cambia al refrescar.
+
+### Diagrama de secuencia
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Componente React
+    participant AX as axios (api)
+    participant API as Hospital API
+    participant DB as refresh_tokens
+
+    C->>AX: api.get("/api/patients")
+    AX->>API: GET /api/patients + Bearer <vencido>
+    API-->>AX: 401 INVALID_TOKEN
+    Note over AX: single-flight: una sola promesa de refresh<br/>compartida por todas las peticiones que fallaron
+    AX->>API: POST /api/auth/refresh { refreshToken }
+    API->>DB: SELECT … FOR UPDATE por token_hash
+    DB-->>API: fila activa
+    API->>DB: revoked_at = now (el usado) + INSERT del hash nuevo
+    API-->>AX: 200 { accessToken, refreshToken, expiresIn: 900, … }
+    AX->>AX: tokenStore.set(par nuevo)
+    AX->>API: reintento GET /api/patients + Bearer <nuevo> (una sola vez)
+    API-->>AX: 200 { data: [...] }
+    AX-->>C: 200 { data: [...] }
+
+    Note over AX,API: Camino de falla
+    AX->>API: POST /api/auth/refresh { refreshToken revocado o vencido }
+    API-->>AX: 401 INVALID_REFRESH_TOKEN
+    Note over AX: tokenStore.clear() + onSessionExpired()
+    AX-->>C: la promesa original se rechaza (no hay reintento)
+    Note over C: logout local y redirección a /login
+```
+
+### Implementación con React + axios
+
+Todo lo que sigue es código de un frontend Vite, copiable tal cual. El único supuesto es la variable de entorno `VITE_API_URL` (por defecto `http://localhost:3000`, el puerto de esta API).
+
+#### Dónde se guardan los tokens
+
+| Opción             | Sobrevive al F5 | Sobrevive a cerrar el navegador | Legible por JavaScript (XSS) |
+| ------------------ | --------------- | ------------------------------- | ---------------------------- |
+| Variable en memoria | No             | No                              | No                           |
+| `sessionStorage`   | Sí (misma pestaña) | No                           | Sí                           |
+| `localStorage`     | Sí              | Sí                              | Sí                           |
+| Cookie `HttpOnly`  | Sí              | Según `Max-Age`                  | **No** (el navegador la envía sola) |
+
+- **Access token → en memoria.** Vive 15 minutos, así que perderlo con un F5 no cuesta nada: se recupera con un refresh. En memoria ningún script inyectado lo lee desde el almacenamiento del navegador.
+- **Refresh token → persistido.** Si viviera solo en memoria, cada recarga de la página expulsaría al usuario al login y el refresh token perdería su propósito.
+
+> [!WARNING]
+> **Decisión del ejemplo:** el refresh token se guarda en **`localStorage`**. Es lo más simple y lo que permite compartir la sesión entre pestañas, pero **cualquier XSS puede leerlo**. Si preferís acotar la ventana, cambiá `localStorage` por `sessionStorage` (sobrevive a la recarga, muere al cerrar la pestaña y no se comparte); el resto del código no cambia. La solución de fondo es la del [§7](#desafío-concepto-e-implementación-de-refresh-token): devolver el refresh token en una cookie `HttpOnly; Secure; SameSite`, que el JavaScript de la página no puede leer. Este backend no lo hace (viaja en el body para servir igual a navegador, Postman y `curl`), así que el riesgo de XSS se compensa con rotación, detección de reuso y revocación total — no desaparece.
+
+#### `src/api/tokenStore.js`
+
+Un único dueño del par de tokens: el cliente axios, el `AuthProvider` y el logout leen de acá. Cambiar la persistencia se hace en este archivo y en ningún otro.
+
+```javascript
+// src/api/tokenStore.js
+const REFRESH_TOKEN_KEY = "hospital.refreshToken";
+
+// El access token queda solo en memoria: no sobrevive a una recarga y ningún
+// XSS lo encuentra en el almacenamiento del navegador.
+let accessToken = null;
+let accessTokenExpiresAt = 0;
+
+export const tokenStore = {
+  getAccessToken: () => accessToken,
+
+  // Se lee del almacenamiento en cada llamada (no se cachea en una variable):
+  // así esta pestaña ve el token que dejó otra. Es la base de la mitigación
+  // multi-pestaña de más abajo.
+  getRefreshToken: () => window.localStorage.getItem(REFRESH_TOKEN_KEY),
+
+  // Acepta el objeto `data` del login y del refresh tal cual.
+  set({ accessToken: nextAccessToken, refreshToken, expiresIn = 900 }) {
+    accessToken = nextAccessToken;
+    accessTokenExpiresAt = Date.now() + expiresIn * 1000;
+    window.localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+  },
+
+  // Lo usa el refresh proactivo opcional para saber cuándo conviene renovar.
+  getAccessTokenExpiresAt: () => accessTokenExpiresAt,
+
+  clear() {
+    accessToken = null;
+    accessTokenExpiresAt = 0;
+    window.localStorage.removeItem(REFRESH_TOKEN_KEY);
+  },
+};
+```
+
+#### `src/api/client.js`
+
+La instancia de axios con los dos interceptores: uno pone el access token, el otro lo renueva **una vez** y reintenta.
+
+```javascript
+// src/api/client.js
+import axios from "axios";
+import { tokenStore } from "./tokenStore.js";
+
+const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:3000";
+
+export const api = axios.create({ baseURL: API_URL });
+
+// Las tres rutas de auth se autentican con el refresh token del body, no con el
+// access token. Quedan fuera de los interceptores: un 401 en /refresh se
+// responde, no se reintenta (si no, el refresh de un refresh sería un bucle).
+const AUTH_PATHS = ["/api/auth/login", "/api/auth/refresh", "/api/auth/logout"];
+const isAuthPath = (url = "") => AUTH_PATHS.some((path) => url.startsWith(path));
+
+// El cliente HTTP no sabe navegar ni redirigir: solo avisa que la sesión
+// terminó. El AuthProvider registra el callback.
+let onSessionExpired = () => {};
+export const setSessionExpiredHandler = (handler) => {
+  onSessionExpired = handler;
+};
+
+// 1) Access token en cada petición que lo necesite.
+api.interceptors.request.use((config) => {
+  const accessToken = tokenStore.getAccessToken();
+
+  if (accessToken && !isAuthPath(config.url)) {
+    config.headers.Authorization = `Bearer ${accessToken}`;
+  }
+
+  return config;
+});
+
+// 2) Un solo refresh a la vez (single-flight).
+// Con este backend un refresh token sirve UNA sola vez. Si dos peticiones
+// presentan el mismo token (las dos fallaron casi al mismo tiempo y cada una
+// refresca por su cuenta), la segunda se lee como reuso y el backend revoca
+// TODAS las sesiones del usuario. Por eso todas comparten una única promesa.
+let refreshing = null;
+
+const withCrossTabLock = (task) =>
+  typeof navigator !== "undefined" && navigator.locks
+    ? navigator.locks.request("hospital-refresh-token", task)
+    : task();
+
+const refreshOnce = () =>
+  withCrossTabLock(async () => {
+    // Se lee el refresh token DENTRO del lock: si otra pestaña acaba de rotar,
+    // acá ya está el token nuevo y nunca se le presenta uno ya consumido.
+    const refreshToken = tokenStore.getRefreshToken();
+
+    if (!refreshToken) {
+      throw new Error("Missing refresh token");
+    }
+
+    const response = await api.post("/api/auth/refresh", { refreshToken });
+    const pair = response.data.data;
+
+    tokenStore.set(pair);
+
+    return pair.accessToken;
+  });
+
+const refreshInFlight = () => {
+  if (!refreshing) {
+    refreshing = refreshOnce().finally(() => {
+      refreshing = null;
+    });
+  }
+
+  return refreshing;
+};
+
+// Lo usa el refresh proactivo (más abajo).
+export const refreshAccessToken = refreshInFlight;
+
+// 3) Reintento único después de renovar.
+api.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    const { config, response } = error;
+
+    // Red caída, cancelación o ruta de auth: se propaga sin tocar los tokens.
+    if (!response || !config || isAuthPath(config.url)) {
+      return Promise.reject(error);
+    }
+
+    // El código del backend NO está en error.code (ese lo usa axios para lo
+    // suyo: ERR_BAD_REQUEST, ERR_NETWORK…) sino en response.data.error.code.
+    const code = response.data?.error?.code;
+
+    // Solo INVALID_TOKEN se arregla refrescando. INVALID_CREDENTIALS y
+    // UNAUTHENTICATED (usuario dado de baja) también son 401 y no se arreglan.
+    if (response.status !== 401 || code !== "INVALID_TOKEN" || config._retry) {
+      return Promise.reject(error);
+    }
+
+    config._retry = true; // como máximo un reintento por petición
+
+    try {
+      await refreshInFlight();
+    } catch (refreshError) {
+      // El refresh falló: la sesión ya no existe del lado del servidor.
+      tokenStore.clear();
+      onSessionExpired();
+      return Promise.reject(refreshError);
+    }
+
+    // El interceptor de request vuelve a correr con el access token nuevo.
+    return api(config);
+  },
+);
+```
+
+**Por qué el single-flight es obligatorio con este backend y no un "nice to have":** el servidor implementa rotación con detección de reuso. Dos refresh con el mismo token no compiten por el mismo par, no se "duplican": el que llega segundo encuentra la fila ya revocada y lo trata como **token robado**. La respuesta es `401 INVALID_REFRESH_TOKEN` para esa petición y la revocación de **todas** las sesiones del usuario, incluidas las que no participaron. Sin single-flight, una pantalla que dispara cinco `GET` en paralelo después de 15 minutos de inactividad puede terminar en ese escenario: en el mejor de los casos encadena cinco rotaciones en serie (cinco filas nuevas y cinco escrituras por una sola sesión) y en el peor dos de esas peticiones presentan el mismo token y cierran todas las sesiones. Con single-flight hay **una** llamada a `/api/auth/refresh` y las cinco peticiones se reintentan con el mismo access token nuevo. Lo mismo aplica al arranque de la app: el bootstrap del `AuthProvider` no debe refrescar en paralelo con la primera petición de un componente.
+
+#### Varias pestañas
+
+El single-flight vive **dentro de una pestaña**: es una variable del módulo. Con el refresh token en `localStorage`, dos pestañas comparten el mismo token, y si las dos recargan a la vez (o las dos reciben un `401` en el mismo segundo) cada una lanza su propio refresh. Si las dos presentan el mismo token, el backend lo lee como reuso y cierra todas las sesiones: el usuario vuelve al login en todas las pestañas.
+
+La mitigación de tres líneas ya está en `client.js` (`withCrossTabLock`):
+
+- **`navigator.locks.request("hospital-refresh-token", …)`** serializa el refresh entre todas las pestañas del mismo origen. Solo una entra; las demás esperan.
+- **El refresh token se lee dentro del lock**, nunca antes: la pestaña que esperó encuentra el token que dejó la primera y lo usa en un refresh normal (una rotación más, sin reuso y sin revocación).
+- **Fallback:** `navigator.locks` está en Chrome, Edge y Firefox; si el navegador no lo implementa, la tarea corre sin lock y el único escudo es el single-flight por pestaña. `navigator.locks` no existe fuera del navegador (por ejemplo, en un test de Node), de ahí el `typeof`.
+
+Si además querés que las pestañas no encadenen rotaciones, publicá el par nuevo por `BroadcastChannel` y consumilo en las demás:
+
+```javascript
+// src/api/auth-channel.js
+const channel =
+  typeof BroadcastChannel === "undefined"
+    ? null
+    : new BroadcastChannel("hospital-auth");
+
+// La pestaña que refrescó avisa; las demás guardan el par sin llamar a la API.
+export const publishTokens = (pair) => channel?.postMessage({ type: "tokens", pair });
+
+// Y avisa el logout para que ninguna quede con una sesión que ya no existe.
+export const publishLogout = () => channel?.postMessage({ type: "logout" });
+
+export const onAuthMessage = (handler) =>
+  channel?.addEventListener("message", (event) => handler(event.data));
+```
+
+#### Refresh proactivo (opcional)
+
+Refrescar 60 segundos antes de que venza el access token evita el `401` y el reintento en la primera petición después de la pausa. Es opcional: el interceptor ya cubre el caso, así que esto solo ahorra una ida y vuelta.
+
+```javascript
+// src/auth/useProactiveRefresh.js
+import { useEffect } from "react";
+import { refreshAccessToken } from "../api/client.js";
+import { tokenStore } from "../api/tokenStore.js";
+
+export const useProactiveRefresh = ({ enabled }) => {
+  useEffect(() => {
+    if (!enabled) return undefined;
+
+    // 60 s de margen: tolera relojes desfasados y latencia de red.
+    const delay = Math.max(0, tokenStore.getAccessTokenExpiresAt() - Date.now() - 60_000);
+
+    const timer = setTimeout(() => {
+      // Si falla, NO se desloguea acá: el 401 de la próxima petición decide.
+      refreshAccessToken().catch(() => {});
+    }, delay);
+
+    return () => clearTimeout(timer);
+  }, [enabled]);
+};
+```
+
+> [!NOTE]
+> Cuidado con los supuestos: los navegadores frenan los `setTimeout` de las pestañas en segundo plano, y el `expiresAt` es el reloj del cliente, no el del servidor. Por eso el refresco proactivo es un **extra**: la fuente de verdad sigue siendo el `401 INVALID_TOKEN` con su refresh + reintento.
+
+#### `src/auth/AuthProvider.jsx` y `useAuth`
+
+El estado de sesión de la aplicación, con un solo lugar que llama a `/login`, `/logout`, `/refresh` y `/me`.
+
+```jsx
+// src/auth/AuthProvider.jsx
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import { api, refreshAccessToken, setSessionExpiredHandler } from "../api/client.js";
+import { tokenStore } from "../api/tokenStore.js";
+
+const AuthContext = createContext(null);
+
+// status: "loading" (todavía no sabemos si hay sesión) |
+//         "authenticated" | "anonymous"
+export function AuthProvider({ children }) {
+  const [user, setUser] = useState(null);
+  const [status, setStatus] = useState("loading");
+
+  const clearSession = useCallback(() => {
+    tokenStore.clear();
+    setUser(null);
+    setStatus("anonymous");
+  }, []);
+
+  const loadMe = useCallback(async () => {
+    const response = await api.get("/api/auth/me");
+    setUser(response.data.data);
+    return response.data.data;
+  }, []);
+
+  const login = useCallback(
+    async (email, password) => {
+      const response = await api.post("/api/auth/login", { email, password });
+
+      // Login y refresh devuelven el mismo shape: el store recibe el par tal cual.
+      tokenStore.set(response.data.data);
+
+      const me = await loadMe();
+      setStatus("authenticated");
+      return me;
+    },
+    [loadMe],
+  );
+
+  const logout = useCallback(async () => {
+    const refreshToken = tokenStore.getRefreshToken();
+
+    try {
+      // 204 idempotente. Si la red falla igual hay que olvidar los tokens.
+      if (refreshToken) {
+        await api.post("/api/auth/logout", { refreshToken });
+      }
+    } finally {
+      clearSession();
+    }
+  }, [clearSession]);
+
+  // El interceptor avisa cuando el refresh falló: la sesión ya no existe.
+  useEffect(() => {
+    setSessionExpiredHandler(clearSession);
+  }, [clearSession]);
+
+  // Bootstrap: después de una recarga solo queda el refresh token (el access
+  // token vivía en memoria). Se canjea una vez y se lee el perfil.
+  useEffect(() => {
+    const bootstrap = async () => {
+      if (!tokenStore.getRefreshToken()) {
+        setStatus("anonymous");
+        return;
+      }
+
+      try {
+        // refreshAccessToken es el single-flight del cliente: si el efecto corre
+        // dos veces (React StrictMode en desarrollo) o un componente dispara
+        // peticiones al mismo tiempo, hay UNA sola llamada a /api/auth/refresh.
+        await refreshAccessToken();
+        await loadMe();
+        setStatus("authenticated");
+      } catch {
+        // Token vencido, revocado o reusado: se arranca de cero.
+        clearSession();
+      }
+    };
+
+    bootstrap();
+  }, [loadMe, clearSession]);
+
+  const value = useMemo(
+    () => ({ user, status, login, logout }),
+    [user, status, login, logout],
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export const useAuth = () => {
+  const context = useContext(AuthContext);
+
+  if (!context) {
+    throw new Error("useAuth must be used inside <AuthProvider>");
+  }
+
+  return context;
+};
+```
+
+El bootstrap usa `refreshAccessToken`, el single-flight del cliente: si el efecto se ejecuta dos veces (React **StrictMode** en desarrollo monta, desmonta y vuelve a montar) hay **una sola** llamada a `/api/auth/refresh`, y no dos con el mismo token. Si el refresh token ya no sirve, el `catch` limpia la sesión una sola vez en lugar de entrar en el ciclo refresh → 401 → refresh.
+
+#### `ProtectedRoute` con react-router v6
+
+```jsx
+// src/auth/ProtectedRoute.jsx
+import { Navigate, Outlet, useLocation } from "react-router-dom";
+import { useAuth } from "./AuthProvider.jsx";
+
+// Uso en el router:
+//   <Route element={<ProtectedRoute />}>…</Route>
+//   <Route element={<ProtectedRoute roles={["ADMIN"]} />}>…</Route>
+export default function ProtectedRoute({ roles }) {
+  const { user, status } = useAuth();
+  const location = useLocation();
+
+  // Sin este estado intermedio, el primer render redirigiría a /login antes de
+  // que el bootstrap termine de canjear el refresh token.
+  if (status === "loading") {
+    return <p>Cargando sesión…</p>;
+  }
+
+  if (status !== "authenticated") {
+    // state.from: el login puede volver a la pantalla que se quería abrir.
+    return <Navigate to="/login" replace state={{ from: location }} />;
+  }
+
+  // El rol acá solo esconde pantallas: la autorización real la hace la API con
+  // 403 (el role viaja en el JWT). Nunca reemplaza al middleware authorize.
+  if (roles && !roles.includes(user.role)) {
+    return <Navigate to="/forbidden" replace />;
+  }
+
+  return <Outlet />;
+}
+```
+
+#### `429` en el login y `403` en la interfaz
+
+- **`429 TOO_MANY_REQUESTS`** (solo login): el límite es por IP, 10 intentos cada 15 minutos. Mostrar el `Retry-After` de la respuesta y **no** reintentar automáticamente: cada reintento consume cupo.
+- **`403 FORBIDDEN`**: el access token es válido, el rol no alcanza. No se refresca (el rol no cambia al renovar) y no se desloguea: se avisa y se esconde la acción.
+
+```jsx
+const onLoginError = (error) => {
+  const status = error.response?.status;
+  const code = error.response?.data?.error?.code;
+
+  if (status === 429) {
+    const retryAfter = error.response.headers["retry-after"];
+    setFormError(`Demasiados intentos. Probá de nuevo en ${retryAfter} s.`);
+    return;
+  }
+
+  if (code === "INVALID_CREDENTIALS") {
+    // Mismo mensaje para email inexistente, contraseña incorrecta y usuario
+    // inactivo: la API no distingue y el formulario tampoco debe hacerlo.
+    setFormError("Email o contraseña incorrectos.");
+    return;
+  }
+
+  setFormError("No se pudo iniciar sesión.");
+};
+
+// En un componente protegido: 403 no es "sesión vencida".
+const onActionError = (error) => {
+  if (error.response?.status === 403) {
+    setNotice("No tenés permisos para esta acción.");
+  }
+};
+```
+
+#### CORS
+
+El backend arma la lista de orígenes permitidos desde `CORS_ORIGIN` ([`src/app.js`](src/app.js)), por defecto `http://localhost:5173` (el puerto de Vite) y acepta varios separados por coma. Si el frontend corre en otro puerto u origen, hay que agregarlo:
+
+```bash
+CORS_ORIGIN=http://localhost:5173,http://localhost:4173
+```
+
+- El `Content-Type: application/json` y el header `Authorization` disparan un **preflight** `OPTIONS`; el middleware `cors` lo responde, no hay que declarar rutas `OPTIONS` a mano.
+- Como el refresh token viaja en el body y **no** en una cookie, no hace falta `withCredentials` en axios ni `Access-Control-Allow-Credentials` en el backend: el navegador manda solo el body y el header explícito.
+- Un origen que no está en la lista falla en el navegador con un error de CORS, no con `401`: si "no llega nada", revisar `CORS_ORIGIN` antes que la autenticación.
+
+### Checklist y errores comunes
+
+- [ ] **Un solo refresh en vuelo.** Sin single-flight, N peticiones paralelas con el access token vencido se convierten en N refresh; si dos llegan con el mismo token, el segundo se lee como reuso y **cierra todas las sesiones**. Es el error más caro de este backend.
+- [ ] **Un solo reintento por petición.** La marca `_retry` evita el bucle `401 → refresh → 401 → refresh`. Si el reintento también devuelve `INVALID_TOKEN`, la sesión está rota: limpiar y a login.
+- [ ] **Nunca refrescar ante `403`.** El rol del JWT no cambia al renovar: refrescar solo convierte un error de permisos en un bucle de peticiones.
+- [ ] **Nunca refrescar los endpoints de auth.** Sin la lista `AUTH_PATHS`, un `/login` fallido (`INVALID_CREDENTIALS`) o un `/refresh` con el token revocado se reintentan solos.
+- [ ] **No leer `error.code`.** El código del backend viene en `error.response.data.error.code`; `error.code` es el código interno de axios.
+- [ ] **Limpiar siempre al fallar el refresh.** Si el `catch` no hace `tokenStore.clear()` y no avisa a la app, la interfaz queda en un estado "autenticado" con tokens muertos y reintenta en cada navegación.
+- [ ] **El refresh token se lee de su fuente, no de una variable.** Una copia local (o el estado de un componente) puede estar ya rotada: leerlo de `tokenStore` justo antes de usarlo; y dentro del lock entre pestañas, siempre después de adquirirlo.
+- [ ] **Ojo con las pestañas y con el doble montaje de React.** Dos pestañas con el mismo refresh token, o un efecto que se ejecuta dos veces en desarrollo (StrictMode), pueden llamar a `/refresh` dos veces con el mismo token y disparar la revocación total. Por eso el bootstrap usa el single-flight y `navigator.locks` cubre el caso entre pestañas.
+- [ ] **No guardar tokens en Redux, en `console.log` ni en el reporte de errores.** Los devtools, las trazas y Sentry terminan mostrando el refresh token en claro.
+- [ ] **No registrarlos en el `Authorization` de los logs del cliente.** El access token en un log es una credencial válida por 15 minutos; el refresh token, por 7 días.
+
+<sub>[⬆ Volver al índice](#contenido)</sub>
+
+---
+
+## 10. Swagger UI
 
 La API sirve el contrato **OpenAPI 3.2.1** de [`docs/openapi.yaml`](docs/openapi.yaml) y una interfaz **Swagger UI** estática (`swagger-ui-dist`) desde la propia app: no hay build ni servidor aparte.
 
@@ -1018,7 +1568,7 @@ Ejemplo del `403`: entrar con `doctor@hospital.local` / `Doctor123!` y ejecutar 
 
 ---
 
-## 10. Tecnologías
+## 11. Tecnologías
 
 Versiones **instaladas** (tomadas de `package-lock.json`; `package.json` las declara con rangos `^`):
 
@@ -1052,7 +1602,7 @@ Versiones **instaladas** (tomadas de `package-lock.json`; `package.json` las dec
 
 ---
 
-## 11. DER y relaciones
+## 12. DER y relaciones
 
 > [!NOTE]
 > Esta sección retoma el **DER de la Clase 8** ([`node-fullstack-clase-08` § 3.3](https://github.com/aduartekopiustech/node-fullstack-clase-08#33-der-y-relaciones)) y lo actualiza con los cambios de la Tarea 015: los roles nuevos y el estado activo del usuario.
@@ -1182,7 +1732,7 @@ El resto del esquema —`specialties`, `patients`, `doctors`, `nurses`, `appoint
 
 ---
 
-## 12. Referencias
+## 13. Referencias
 
 - 📘 [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519)
 - 🛠️ [JWT.io Debugger — Inspección y verificación de tokens](https://jwt.io/)
