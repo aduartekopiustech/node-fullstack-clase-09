@@ -48,7 +48,8 @@
 10. [Swagger UI](#10-swagger-ui)
 11. [Tecnologías](#11-tecnologías)
 12. [DER y relaciones](#12-der-y-relaciones)
-13. [Referencias](#13-referencias)
+13. [Despliegue en Railway (Release Promotion)](#13-despliegue-en-railway-release-promotion)
+14. [Referencias](#14-referencias)
 
 ---
 
@@ -1590,6 +1591,7 @@ Versiones **instaladas** (tomadas de `package-lock.json`; `package.json` las dec
 | **swagger-ui-dist**         | 5.36.0    | Archivos estáticos de Swagger UI servidos en `/docs/`                               |
 | **OpenAPI**                 | 3.2.1     | Contrato del API en [`docs/openapi.yaml`](docs/openapi.yaml), servido en `/openapi.yaml` |
 | **Docker Compose**          | Compose v2 | Contenedor `hospitaldb` con PostgreSQL y volumen local `./postgres`                |
+| **Docker**                  | `node:22-slim` (multi-stage) | [Imagen de producción](Dockerfile) que se construye una sola vez en GitHub Actions, se publica en GHCR (`ghcr.io/aduartekopiustech/hospital-api`) y Railway despliega por digest |
 | **`node:test`**             | Incluido en Node.js | Runner de la suite de integración                                         |
 | **supertest**               | 7.3.2     | Cliente HTTP de los tests: monta `createApp()` sin abrir el puerto 3000             |
 | **yaml**                    | 2.9.1     | Parseo del contrato OpenAPI en `test/openapi.test.js` (dependencia de desarrollo)    |
@@ -1732,7 +1734,36 @@ El resto del esquema —`specialties`, `patients`, `doctors`, `nurses`, `appoint
 
 ---
 
-## 13. Referencias
+## 13. Despliegue en Railway (Release Promotion)
+
+La API se publica en **Railway** desde una imagen **Docker** construida una sola vez por GitHub Actions. La estrategia es **Release Promotion**: `main` es la única rama de integración, un **tag SemVer** produce el artefacto y el paso a producción es un **acto explícito** (publicar el prerelease, aprobar el environment), nunca un `git push`.
+
+| Etapa                | Quién la ejecuta                                                                                                                              | Resultado                                                                                       |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Integración          | [`ci.yml`](.github/workflows/ci.yml) en cada PR y push a `main`                                                                                | Suite completa con PostgreSQL 16 + `docker build` sin push                                       |
+| Construcción         | [`release.yml`](.github/workflows/release.yml) al empujar un tag `vX.Y.Z` sobre un commit de `main`                                            | Imagen inmutable en GHCR (`:X.Y.Z`, `:sha-<short>`, digest) + GitHub Release en **prerelease**   |
+| Promoción            | [`promote.yml`](.github/workflows/promote.yml) al publicar el release (o a mano con el tag)                                                     | Aprobación del environment `production` → Railway despliega **el mismo digest** y verifica `/api/health` |
+| Rollback             | `promote.yml` con el tag de la versión anterior                                                                                                | El digest anterior, sin reconstruir nada                                                        |
+
+En la práctica:
+
+```bash
+git tag -a v1.0.0 -m "Hospital API v1.0.0"   # el commit ya está en main
+git push origin v1.0.0                      # release.yml construye y publica el prerelease
+# publicar el release en GitHub → promote.yml pide aprobación → Railway
+curl -s https://<dominio>.up.railway.app/api/health
+# {"status":"ok","version":"1.0.0"}
+```
+
+El `version` de `/api/health` lo inyecta el build (`APP_VERSION`): es la forma de probar que el digest que corre en producción es el del release promovido. Railway no construye desde el repositorio, solo ejecuta la imagen; la base es un servicio **PostgreSQL 16** del mismo proyecto, por red privada.
+
+La configuración paso a paso —proyecto y servicio en Railway, reference variables, environment `production` de GitHub, token, rulesets— y el runbook completo (release, promoción, verificación, rollback y problemas frecuentes) están en **[`docs/despliegue-railway.md`](docs/despliegue-railway.md)**.
+
+<sub>[⬆ Volver al índice](#contenido)</sub>
+
+---
+
+## 14. Referencias
 
 - 📘 [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519)
 - 🛠️ [JWT.io Debugger — Inspección y verificación de tokens](https://jwt.io/)

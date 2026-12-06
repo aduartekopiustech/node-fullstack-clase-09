@@ -352,4 +352,18 @@ node --env-file=.env.test --test --test-concurrency=1 test/appointments.test.js
 - [ ] `npm test` pasa los 325 tests contra `hospital_test` con código de salida `0`.
 - [ ] `Ctrl + C` detiene el servidor y cierra el pool de conexiones limpiamente.
 
+---
+
+## 8. Despliegue en producción (Railway)
+
+Esta guía cubre el entorno **local** (Docker Compose + `hospital_test`). El camino a producción es otro y no se ejecuta desde la máquina: `main` se integra con PR, un tag `vX.Y.Z` construye la imagen **una sola vez** en GitHub Actions y la publica en GHCR, y la promoción a Railway despliega ese mismo **digest** con aprobación manual del environment `production`. `Railway` es también la base: un servicio **PostgreSQL 16** por red privada, con las `DB_*` cableadas por reference variables.
+
+| Documento | Contenido |
+| --- | --- |
+| [`docs/despliegue-railway.md`](despliegue-railway.md) | Arquitectura Release Promotion, configuración de Railway y de GitHub, runbook de release/promoción/rollback y problemas frecuentes |
+| [`Dockerfile`](../Dockerfile) | Imagen de producción (multi-stage `node:22-slim`, usuario `node`, `APP_VERSION` para `/api/health`) |
+| [`.github/workflows/promote.yml`](../.github/workflows/promote.yml) | Deploy a Railway por digest + smoke test de `/api/health` |
+
+La imagen se puede construir localmente para inspeccionarla (`docker build --build-arg APP_VERSION=dev -t hospital-api:dev .`); para correrla contra la base local hay que apuntar `DB_HOST` al host desde el contenedor. Los archivos de entorno nunca viajan dentro de la imagen (`.dockerignore` los excluye): la configuración entra por variables de entorno, como en Railway.
+
 <sub>[⬅ Volver al README principal](../README.md)</sub>
