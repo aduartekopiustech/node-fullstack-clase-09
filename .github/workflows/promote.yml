@@ -9,9 +9,13 @@
 #                                                       ├─▶ environment: production (aprobación manual)
 #   workflow_dispatch con `tag` (rollback / re-promote) ┘        │
 #                                                               ▼
-#                        railway environment edit ... source.image <imagen>@<digest>
+#            railway api · serviceInstanceUpdate { source: { image: <imagen>@<digest> } }
 #                                                               ▼
-#                                       railway redeploy --from-source
+#   read-back · environment.serviceInstances[].source.image == <imagen>@<digest>
+#                                                               ▼
+#              railway api · serviceInstanceDeployV2 -> id del deployment
+#                                                               ▼
+#      polling · deployment(id).status hasta SUCCESS (tope: 15 minutos)
 #                                                               ▼
 #                              smoke test: GET ${PRODUCTION_URL}/api/health == X.Y.Z
 #
@@ -64,8 +68,9 @@ jobs:
       RAILWAY_ENVIRONMENT_ID: ${{ vars.RAILWAY_ENVIRONMENT_ID }}
       RAILWAY_SERVICE_ID: ${{ vars.RAILWAY_SERVICE_ID }}
       PRODUCTION_URL: ${{ vars.PRODUCTION_URL }}
-      # Project token de Railway. Debe ser de escritura: la promoción edita la
-      # configuración del servicio además de redesplegar (ver nota en el paso).
+      # Project token de Railway. Debe tener permiso de escritura: la
+      # promoción cambia la fuente del servicio (serviceInstanceUpdate) y crea
+      # el deployment (serviceInstanceDeployV2). Nunca se imprime.
       RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
     steps:
       - name: Validar el tag de origen
@@ -152,60 +157,225 @@ jobs:
       # Release Promotion con artefacto inmutable: Railway no construye desde
       # el repositorio (no hay `railway up`), solo cambia la fuente del
       # servicio a la imagen exacta identificada por digest.
-      # Flags verificados con railway 5.59.0: `railway environment edit --help`
-      # expone `-s, --service-config <SERVICE> <PATH> <VALUE>` (ejemplo de la
-      # ayuda: `--service-config web source.image "nginx:latest"`),
-      # `-p/--project` y `-e/--environment`.
-      # Nota: `environment edit` escribe configuración; si el project token es
-      # de solo lectura, hay que usar un token con permiso de escritura (o la
-      # ruta GraphQL `serviceInstanceUpdate` + `serviceInstanceDeployV2` vía
-      # `railway api`).
+      #
+      # Se usa la API GraphQL (`railway api`) porque los subcomandos de la CLI
+      # no aplican el cambio (verificado en la primera corrida real de v1.0.0,
+      # CLI 5.59): `railway environment edit --service-config <svc> source.image`
+      # respondió `{"committed":false,"message":"No changes to apply"}` con
+      # exit 0 y el servicio quedó con `source: null`; `railway redeploy
+      # --from-source` respondió `{"success":true}` sin crear deployment.
+      # `serviceInstanceUpdate` sí aplica el cambio y devuelve `true`.
+      # El cuerpo de variables se arma con `jq -n --arg`: los valores nunca se
+      # interpolan dentro del JSON.
       - name: Apuntar el servicio a la imagen por digest
+        id: source
         env:
           IMAGE_REF: ${{ steps.digest.outputs.ref }}
         run: |
           set -euo pipefail
-          railway environment edit \
-            --project "${RAILWAY_PROJECT_ID}" \
-            --environment "${RAILWAY_ENVIRONMENT_ID}" \
-            --service-config "${RAILWAY_SERVICE_ID}" source.image "${IMAGE_REF}" \
-            --message "release ${TAG}: ${IMAGE_REF}" \
-            --json
+          query='mutation($s: String!, $e: String!, $img: String!) {
+            serviceInstanceUpdate(serviceId: $s, environmentId: $e,
+              input: { source: { image: $img } })
+          }'
+          variables="$(jq -n \
+            --arg s "${RAILWAY_SERVICE_ID}" \
+            --arg e "${RAILWAY_ENVIRONMENT_ID}" \
+            --arg img "${IMAGE_REF}" \
+            '{s: $s, e: $e, img: $img}')"
 
-      - name: Redesplegar el servicio desde su fuente
+          response_file="$(mktemp)"
+          error_file="$(mktemp)"
+          if ! railway api "${query}" --variables "${variables}" > "${response_file}" 2> "${error_file}"; then
+            echo "::error::'railway api' falló al actualizar la fuente del servicio ${RAILWAY_SERVICE_ID}: $(cat "${error_file}" "${response_file}")"
+            exit 1
+          fi
+          response="$(cat "${response_file}")"
+          if ! jq -e 'type == "object"' >/dev/null 2>&1 <<<"${response}"; then
+            echo "::error::'railway api' no devolvió JSON válido al actualizar la fuente: ${response}"
+            exit 1
+          fi
+          if jq -e '(.errors // []) | length > 0' >/dev/null 2>&1 <<<"${response}"; then
+            echo "::error::serviceInstanceUpdate devolvió errores para ${IMAGE_REF}: $(jq -c '.errors' <<<"${response}")"
+            exit 1
+          fi
+          if [ "$(jq -r '.data.serviceInstanceUpdate // "null"' <<<"${response}")" != "true" ]; then
+            echo "::error::serviceInstanceUpdate no confirmó el cambio de fuente a ${IMAGE_REF} (respuesta: ${response})"
+            exit 1
+          fi
+
+          echo "Fuente del servicio apuntada a ${IMAGE_REF}"
+
+      # La mutación puede responder `true` y aun así no ser lo que quedó
+      # guardado: se lee la configuración real del environment y se compara el
+      # `source.image` del servicio con la referencia por digest, exacta. Acá
+      # se corta el caso "No changes to apply" de la corrida real.
+      - name: Verificar la fuente aplicada (read-back)
+        env:
+          IMAGE_REF: ${{ steps.digest.outputs.ref }}
         run: |
           set -euo pipefail
-          # --from-source vuelve a desplegar tomando la fuente configurada
-          # arriba (la imagen por digest); --yes evita el prompt interactivo.
-          railway redeploy \
-            --project "${RAILWAY_PROJECT_ID}" \
-            --environment "${RAILWAY_ENVIRONMENT_ID}" \
-            --service "${RAILWAY_SERVICE_ID}" \
-            --from-source \
-            --yes \
-            --json
+          query='query($id: String!) {
+            environment(id: $id) {
+              serviceInstances {
+                edges { node { serviceId serviceName source { image } latestDeployment { id status } } }
+              }
+            }
+          }'
+          variables="$(jq -n --arg id "${RAILWAY_ENVIRONMENT_ID}" '{id: $id}')"
+
+          response_file="$(mktemp)"
+          error_file="$(mktemp)"
+          if ! railway api "${query}" --variables "${variables}" > "${response_file}" 2> "${error_file}"; then
+            echo "::error::No se pudo leer la configuración del environment ${RAILWAY_ENVIRONMENT_ID}: $(cat "${error_file}" "${response_file}")"
+            exit 1
+          fi
+          response="$(cat "${response_file}")"
+          if ! jq -e 'type == "object"' >/dev/null 2>&1 <<<"${response}"; then
+            echo "::error::La lectura del environment no devolvió JSON válido: ${response}"
+            exit 1
+          fi
+          if jq -e '(.errors // []) | length > 0' >/dev/null 2>&1 <<<"${response}"; then
+            echo "::error::La lectura del environment devolvió errores: $(jq -c '.errors' <<<"${response}")"
+            exit 1
+          fi
+
+          applied="$(jq -r --arg service "${RAILWAY_SERVICE_ID}" '
+            [.data.environment.serviceInstances.edges[].node | select(.serviceId == $service)]
+            | (.[0].source.image // empty)
+          ' <<<"${response}")"
+          if [ "${applied}" != "${IMAGE_REF}" ]; then
+            echo "::error::La fuente del servicio ${RAILWAY_SERVICE_ID} no quedó aplicada: se esperaba '${IMAGE_REF}' y Railway muestra '${applied:-null}'"
+            exit 1
+          fi
+
+          echo "Read-back OK: el servicio ${RAILWAY_SERVICE_ID} tiene source.image = ${applied}"
+
+      # `serviceInstanceDeployV2` crea el deployment con la fuente ya aplicada
+      # y devuelve su id: es la única prueba de que se desplegó algo (el
+      # `redeploy --from-source` de la corrida real respondió `success` sin
+      # crear deployment). Sin id no hay nada que esperar.
+      - name: Desplegar el servicio desde su fuente
+        id: deploy
+        env:
+          IMAGE_REF: ${{ steps.digest.outputs.ref }}
+        run: |
+          set -euo pipefail
+          query='mutation($s: String!, $e: String!) {
+            serviceInstanceDeployV2(serviceId: $s, environmentId: $e)
+          }'
+          variables="$(jq -n \
+            --arg s "${RAILWAY_SERVICE_ID}" \
+            --arg e "${RAILWAY_ENVIRONMENT_ID}" \
+            '{s: $s, e: $e}')"
+
+          response_file="$(mktemp)"
+          error_file="$(mktemp)"
+          if ! railway api "${query}" --variables "${variables}" > "${response_file}" 2> "${error_file}"; then
+            echo "::error::'railway api' falló al desplegar el servicio ${RAILWAY_SERVICE_ID}: $(cat "${error_file}" "${response_file}")"
+            exit 1
+          fi
+          response="$(cat "${response_file}")"
+          if ! jq -e 'type == "object"' >/dev/null 2>&1 <<<"${response}"; then
+            echo "::error::serviceInstanceDeployV2 no devolvió JSON válido: ${response}"
+            exit 1
+          fi
+          if jq -e '(.errors // []) | length > 0' >/dev/null 2>&1 <<<"${response}"; then
+            echo "::error::serviceInstanceDeployV2 devolvió errores: $(jq -c '.errors' <<<"${response}")"
+            exit 1
+          fi
+
+          deployment_id="$(jq -r '.data.serviceInstanceDeployV2 // empty' <<<"${response}")"
+          if [ -z "${deployment_id}" ]; then
+            echo "::error::serviceInstanceDeployV2 no devolvió un id de deployment (respuesta: ${response})"
+            exit 1
+          fi
+
+          echo "deployment_id=${deployment_id}" >> "${GITHUB_OUTPUT}"
+          echo "Deployment ${deployment_id} creado para ${IMAGE_REF}"
+
+      # Un redeploy "encolado" no es un deploy exitoso: se espera el estado
+      # final del deployment, con tope de tiempo. SUCCESS sigue; un estado
+      # terminal de fallo corta el workflow; el timeout también.
+      - name: Esperar a que el deployment termine
+        env:
+          DEPLOYMENT_ID: ${{ steps.deploy.outputs.deployment_id }}
+          # Por defecto 15 minutos, una consulta cada 10 s. Las variables son
+          # opcionales: sirven para depurar con una espera más corta.
+          DEPLOY_TIMEOUT_SECONDS: ${{ vars.DEPLOY_TIMEOUT_SECONDS || '900' }}
+          DEPLOY_POLL_INTERVAL: ${{ vars.DEPLOY_POLL_INTERVAL || '10' }}
+        run: |
+          set -euo pipefail
+          limit="${DEPLOY_TIMEOUT_SECONDS:-900}"
+          interval="${DEPLOY_POLL_INTERVAL:-10}"
+          query='query($id: String!) { deployment(id: $id) { status } }'
+          variables="$(jq -n --arg id "${DEPLOYMENT_ID}" '{id: $id}')"
+          deadline=$(( $(date +%s) + limit ))
+          last="(sin estado)"
+          response_file="$(mktemp)"
+
+          while :; do
+            status=""
+            # Un error transitorio del CLI no corta la espera: se reintenta
+            # hasta el tope, informando el último estado conocido.
+            if railway api "${query}" --variables "${variables}" > "${response_file}" 2>/dev/null; then
+              status="$(jq -r '.data.deployment.status // empty' "${response_file}" 2>/dev/null || true)"
+            fi
+            if [ -n "${status}" ]; then last="${status}"; fi
+
+            case "${status}" in
+              SUCCESS)
+                echo "Deployment ${DEPLOYMENT_ID} terminó en SUCCESS"
+                exit 0
+                ;;
+              FAILED|CRASHED|REMOVED|SKIPPED)
+                echo "::error::El deployment ${DEPLOYMENT_ID} terminó en ${status}. Revisar los logs del servicio en Railway."
+                exit 1
+                ;;
+            esac
+
+            if [ "$(date +%s)" -ge "${deadline}" ]; then
+              echo "::error::El deployment ${DEPLOYMENT_ID} no terminó en ${limit} s (último estado: ${last}). Revisar los logs del servicio en Railway."
+              exit 1
+            fi
+            sleep "${interval}"
+          done
 
       # Smoke test acotado: la versión que responde tiene que ser la promovida.
       # Es la prueba de que el digest desplegado es el del release.
       - name: Smoke test (GET /api/health)
         env:
           VERSION: ${{ steps.tag.outputs.version }}
+          # Opcionales: solo para depurar con una espera más corta.
+          SMOKE_TIMEOUT_SECONDS: ${{ vars.SMOKE_TIMEOUT_SECONDS || '600' }}
+          SMOKE_POLL_INTERVAL: ${{ vars.SMOKE_POLL_INTERVAL || '10' }}
         run: |
           set -euo pipefail
+          # `PRODUCTION_URL` es una variable del environment y puede estar
+          # cargada sin esquema (en la primera corrida real era
+          # `host.up.railway.app`): curl pegaba a http://, recibía un 301 sin
+          # cuerpo y el smoke fallaba. Se normaliza acá —sin esquema -> https://
+          # y sin barra final— y `curl -L` sigue el redirect del proxy.
           url="${PRODUCTION_URL%/}"
-          deadline=$(( $(date +%s) + 600 ))
+          if [[ ! "${url}" =~ ^https?:// ]]; then
+            url="https://${url}"
+          fi
+
+          limit="${SMOKE_TIMEOUT_SECONDS:-600}"
+          interval="${SMOKE_POLL_INTERVAL:-10}"
+          deadline=$(( $(date +%s) + limit ))
           last="(sin respuesta)"
           while [ "$(date +%s)" -lt "${deadline}" ]; do
-            if body="$(curl -fsS --max-time 10 "${url}/api/health" 2>/dev/null)"; then
+            # -f falla en 4xx/5xx; -sS silencia el progreso pero no los errores.
+            if body="$(curl -fsSL --max-time 10 "${url}/api/health" 2>/dev/null)"; then
               last="${body}"
               if [ "$(jq -r '.version // empty' <<<"${last}")" = "${VERSION}" ]; then
                 echo "Health OK: ${url}/api/health responde version=${VERSION}"
                 exit 0
               fi
             fi
-            sleep 10
+            sleep "${interval}"
           done
-          echo "::error::${url}/api/health no respondió version=${VERSION} en 10 minutos. Última respuesta: ${last}"
+          echo "::error::${url}/api/health no respondió version=${VERSION} en ${limit} s. Última respuesta: ${last}"
           exit 1
 
       - name: Job summary
@@ -213,6 +383,7 @@ jobs:
         env:
           VERSION: ${{ steps.tag.outputs.version }}
           IMAGE_REF: ${{ steps.digest.outputs.ref }}
+          DEPLOYMENT_ID: ${{ steps.deploy.outputs.deployment_id }}
         run: |
           {
             echo "## Promotion → production"
@@ -222,6 +393,7 @@ jobs:
             echo "| Tag | \`${TAG}\` |"
             echo "| Versión | \`${VERSION}\` |"
             echo "| Imagen | \`${IMAGE_REF:-desconocida}\` |"
+            echo "| Deployment | \`${DEPLOYMENT_ID:-no creado}\` |"
             echo "| URL | ${PRODUCTION_URL} |"
             echo "| Resultado | ${{ job.status }} |"
             echo ""
