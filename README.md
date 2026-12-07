@@ -1536,6 +1536,20 @@ La API sirve el contrato **OpenAPI 3.2.1** de [`docs/openapi.yaml`](docs/openapi
 
 Se ven las **38 operaciones** agrupadas por tag (`Health`, `Auth`, `Users`, `Patients`, `Doctors`, `Nurses`, `Appointments`, `Specialties`). El contrato declara el esquema `bearerAuth` (`type: http`, `scheme: bearer`, `bearerFormat: JWT`) a nivel global, así que arriba a la derecha aparece el botón **Authorize** y las 34 operaciones protegidas muestran un candado. Son públicas `GET /api/health`, `POST /api/auth/login`, `POST /api/auth/refresh` y `POST /api/auth/logout`.
 
+### Producción
+
+La misma interfaz se sirve desde la API publicada en Railway, sin build ni servidor aparte:
+
+| Recurso          | URL                                                                                                                            |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| API              | [https://api-production-c170d3d7.up.railway.app](https://api-production-c170d3d7.up.railway.app)                                          |
+| **Swagger UI**   | [https://api-production-c170d3d7.up.railway.app/docs](https://api-production-c170d3d7.up.railway.app/docs)                               |
+| Contrato OpenAPI | [https://api-production-c170d3d7.up.railway.app/openapi.yaml](https://api-production-c170d3d7.up.railway.app/openapi.yaml)               |
+| Health           | [https://api-production-c170d3d7.up.railway.app/api/health](https://api-production-c170d3d7.up.railway.app/api/health) → `{"status":"ok","version":"X.Y.Z"}` |
+
+> [!IMPORTANT]
+> **Para operar la API hace falta un usuario.** Salvo `GET /api/health`, `POST /api/auth/login`, `/refresh` y `/logout`, todas las operaciones exigen `Authorization: Bearer <token>`: sin sesión iniciada, Swagger UI solo sirve para leer el contrato y las operaciones protegidas responden `401 UNAUTHENTICATED`. En producción **no existen** las credenciales del seed (`admin@hospital.local` y compañía, ver [Usuarios de prueba](#usuarios-de-prueba)): el primer `ADMIN` se crea una sola vez con `npm run db:bootstrap-admin` ([`docs/despliegue-railway.md`](docs/despliegue-railway.md) §5) y **solo ese `ADMIN`** crea al resto de los usuarios con `POST /api/users` (todo `/api/users` es `ADMIN`). Con esas credenciales, el flujo es el mismo de [Autenticarse en Swagger UI (Authorize)](#autenticarse-en-swagger-ui-authorize).
+
 ### Autenticarse en Swagger UI (Authorize)
 
 1. Desplegar `POST /api/auth/login` → **Try it out** → **Execute** con el cuerpo de ejemplo (`admin@hospital.local` / `Admin123!`). La respuesta `200` trae `data.accessToken`.
@@ -1737,7 +1751,7 @@ El resto del esquema —`specialties`, `patients`, `doctors`, `nurses`, `appoint
 
 ## 13. Despliegue en Railway (Release Promotion)
 
-La API se publica en **Railway** desde una imagen **Docker** construida una sola vez por GitHub Actions. La estrategia es **Release Promotion**: `main` es la única rama de integración, un **tag SemVer** produce el artefacto y el paso a producción es un **acto explícito** (publicar el prerelease, aprobar el environment), nunca un `git push`.
+La API se publica en **Railway** desde una imagen **Docker** construida una sola vez por GitHub Actions. La estrategia es **Release Promotion**: `main` es la única rama de integración, un **tag SemVer** produce el artefacto y el paso a producción es un **acto explícito** (publicar el release, aprobar el environment), nunca un `git push`.
 
 | Etapa                | Quién la ejecuta                                                                                                                              | Resultado                                                                                       |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -1746,19 +1760,39 @@ La API se publica en **Railway** desde una imagen **Docker** construida una sola
 | Promoción            | [`promote.yml`](.github/workflows/promote.yml) al publicar el release (o a mano con el tag)                                                     | Aprobación del environment `production` → Railway despliega **el mismo digest** y verifica `/api/health` |
 | Rollback             | `promote.yml` con el tag de la versión anterior                                                                                                | El digest anterior, sin reconstruir nada                                                        |
 
-En la práctica:
-
-```bash
-git tag -a v1.0.0 -m "Hospital API v1.0.0"   # el commit ya está en main
-git push origin v1.0.0                      # release.yml construye y publica el prerelease
-# publicar el release en GitHub → promote.yml pide aprobación → Railway
-curl -s https://<dominio>.up.railway.app/api/health
-# {"status":"ok","version":"1.0.0"}
-```
-
 El `version` de `/api/health` lo inyecta el build (`APP_VERSION`): es la forma de probar que el digest que corre en producción es el del release promovido. Railway no construye desde el repositorio, solo ejecuta la imagen; la base es un servicio **PostgreSQL 16** del mismo proyecto, por red privada.
 
-La configuración paso a paso —proyecto y servicio en Railway, reference variables, environment `production` de GitHub, token, rulesets— y el runbook completo (release, promoción, verificación, rollback y problemas frecuentes) están en **[`docs/despliegue-railway.md`](docs/despliegue-railway.md)**.
+### Promover una versión a producción
+
+El camino completo, de `main` al servicio en producción. Railway no construye desde el repositorio: cada paso solo mueve un artefacto que ya existe.
+
+1. **Mergear el PR a `main`** con el CI en verde ([`ci.yml`](.github/workflows/ci.yml)). `main` es la única rama de integración: no se taggea una rama de trabajo.
+2. **Crear el tag SemVer anotado** sobre ese commit y empujarlo:
+
+   ```bash
+   git checkout main
+   git pull --ff-only
+   git tag -a vX.Y.Z -m "vX.Y.Z"
+   git push origin vX.Y.Z
+   ```
+
+   Ese push dispara **Release** ([`release.yml`](.github/workflows/release.yml)): valida el tag (SemVer estricto y commit ancestro de `origin/main`), corre la suite, construye la imagen **una sola vez**, la publica en GHCR y crea el GitHub Release `vX.Y.Z` como **prerelease** con el digest en el cuerpo. Todavía no hay deploy.
+3. **Publicar el release.** GitHub → **Releases** → `vX.Y.Z` → **Edit** → en **Release label** elegir **`Latest`** → **Update release**. El selector muestra `None` / `Pre-release` / `Latest`; en el **primer** release del repositorio solo aparecen `None` y `Pre-release`, así que ahí se elige `None`. Publicar el release es el acto humano que habilita el deploy; editar un release ya publicado no vuelve a dispararlo.
+4. **Aprobar el deployment.** Publicar el release dispara **Promote** ([`promote.yml`](.github/workflows/promote.yml)), que queda esperando en el environment `production`. Si el environment tiene **required reviewers**: Actions → **Promote** → **Review deployments** → `production` → **Approve and deploy**. Si el release es el equivocado, se rechaza la aprobación y producción no se toca.
+5. **Esperar el workflow.** Promote resuelve el digest del release **sin reconstruir**, lo aplica como fuente del servicio en Railway, lo relee para confirmar que quedó aplicado (_read-back_), despliega, espera el deployment en `SUCCESS` (tope 15 minutos) y hace el smoke test: `GET /api/health` tiene que responder el `version` promovido (tope 10 minutos).
+6. **Verificar a mano** que lo que responde es la versión promovida:
+
+   ```bash
+   curl -s https://api-production-c170d3d7.up.railway.app/api/health
+   # {"status":"ok","version":"X.Y.Z"}
+   ```
+
+Para operar la API ya desplegada hace falta un usuario `ADMIN`: el primero se crea una sola vez con `npm run db:bootstrap-admin` y los demás los crea ese `ADMIN` con `POST /api/users` ([`docs/despliegue-railway.md`](docs/despliegue-railway.md) §5). Con ese token, Swagger UI queda en [https://api-production-c170d3d7.up.railway.app/docs](https://api-production-c170d3d7.up.railway.app/docs) (ver [§10](#10-swagger-ui)).
+
+> [!TIP]
+> **Rollback y correcciones.** El rollback es volver a promover un tag anterior: Actions → **Promote** → **Run workflow** con `tag = vX.Y.Z` de la versión previa (si el environment restringe los deployments a tags, elegir ese tag como ref) y aprobar; se despliega el digest ya publicado, sin reconstruir ni revertir commits. Una versión publicada **nunca se reconstruye**: para corregir algo se corta un **patch nuevo** (`vX.Y.Z+1`).
+
+La configuración paso a paso —proyecto y servicio en Railway, reference variables, environment `production` de GitHub, token, rulesets— y el runbook completo (release, promoción, verificación, rollback y tabla de problemas frecuentes) están en **[`docs/despliegue-railway.md`](docs/despliegue-railway.md)** §4.
 
 <sub>[⬆ Volver al índice](#contenido)</sub>
 
