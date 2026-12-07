@@ -1753,6 +1753,66 @@ El resto del esquema —`specialties`, `patients`, `doctors`, `nurses`, `appoint
 
 La API se publica en **Railway** desde una imagen **Docker** construida una sola vez por GitHub Actions. La estrategia es **Release Promotion**: `main` es la única rama de integración, un **tag SemVer** produce el artefacto y el paso a producción es un **acto explícito** (publicar el release, aprobar el environment), nunca un `git push`.
 
+### El camino completo, en un gráfico
+
+Pensado para leerlo sin saber de infraestructura: cada caja es un paso, en orden de arriba hacia abajo. Las cajas amarillas son **acciones de una persona** (👤), las azules **las hace GitHub solo** (⚙️), la verde es el servicio publicado, la violeta la base de datos y la gris las personas que usan la API.
+
+```mermaid
+flowchart TD
+    classDef humano fill:#fff4d6,stroke:#a86b00,stroke-width:2px,color:#3a2500
+    classDef auto fill:#e7effd,stroke:#2f5cb5,stroke-width:1px,color:#10233f
+    classDef prod fill:#e4f5e9,stroke:#1f7a3d,stroke-width:1px,color:#10331c
+    classDef dato fill:#f3e8fd,stroke:#6b21a8,stroke-width:1px,color:#2d0a4a
+    classDef gente fill:#f1f1f1,stroke:#6b6b6b,stroke-width:1px,color:#222222
+
+    subgraph S1["1. Desarrollo"]
+        A["👤 Programás una mejora en tu rama"]:::humano --> B["👤 Abrís un Pull Request: pedís que revisen el cambio"]:::humano
+    end
+
+    subgraph S2["2. Armado (GitHub)"]
+        C["⚙️ CI: corre los tests y prueba el build. No publica nada"]:::auto
+        D["👤 Merge a main, la rama principal"]:::humano
+        E["👤 Tag vX.Y.Z: la versión del proyecto"]:::humano
+        F["⚙️ Release: arma el paquete una sola vez"]:::auto
+        G[("GHCR: la imagen guardada con su huella (digest)")]:::auto
+        H["⚙️ Pre-release: candidata, todavía sin desplegar"]:::auto
+    end
+
+    subgraph S3["3. Aprobación"]
+        I["👤 Publicás el release: habilitás el deploy"]:::humano
+        J["👤 Aprobás el deployment en production"]:::humano
+        R["👤 🔁 Rollback: promovés la versión anterior"]:::humano
+    end
+
+    subgraph S4["4. Producción (Railway)"]
+        K["⚙️ Promote: pide ese digest exacto, sin rearmar nada"]:::auto
+        L["⚙️ Railway descarga la imagen y la pone a correr"]:::auto
+        M["⚙️ Espera SUCCESS y prueba /api/health"]:::auto
+        N["🟢 La API responde en producción. Swagger en /docs"]:::prod
+        P["👥 Personas y navegador"]:::gente
+        O[("PostgreSQL de Railway, solo por red privada")]:::dato
+    end
+
+    B --> C --> D --> E --> F --> G --> H --> I --> J --> K --> L --> M --> N
+    N -->|"HTTPS"| P
+    N -->|"red privada"| O
+    R -.->|"mismo paquete, sin rearmar"| K
+```
+
+### Cómo leer el gráfico
+
+- **Versión (tag):** un nombre fijo, como `v1.2.0`, que marca un punto exacto del proyecto. Es lo que se promueve, no una rama.
+- **Armar el paquete una sola vez:** GitHub convierte el proyecto en una **imagen Docker** (el "paquete" que corre en el servidor) y la guarda. Se arma una única vez, así producción ejecuta exactamente lo que se probó; si se desplegara de nuevo rearmándolo, podría ser otro contenido con el mismo número de versión.
+- **Huella digital (digest):** el identificador único de ese paquete. Permite decir "este contenido exacto" sin depender de un nombre que podría repetirse.
+- **Pre-release y publicar:** el workflow deja la versión creada pero **sin desplegar**, como candidata. Publicarla es el gesto humano que habilita la salida a producción.
+- **Aprobación:** segundo control, en el entorno `production` de GitHub. Si la versión no es la correcta, se rechaza y producción no se toca.
+- **Qué hace Railway:** solo **ejecuta** la imagen; no lee el repositorio ni compila código. Después se verifica que responda la versión promovida.
+- **Rollback:** volver a promover una versión anterior. Se usa el mismo paquete ya guardado: no se reconstruye nada ni se revierten commits.
+
+El detalle paso a paso, con los comandos exactos, está en [Promover una versión a producción](#promover-una-versión-a-producción).
+
+Cada etapa y el workflow que la implementa:
+
 | Etapa                | Quién la ejecuta                                                                                                                              | Resultado                                                                                       |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | Integración          | [`ci.yml`](.github/workflows/ci.yml) en cada PR y push a `main`                                                                                | Suite completa con PostgreSQL 16 + `docker build` sin push                                       |
@@ -1760,7 +1820,7 @@ La API se publica en **Railway** desde una imagen **Docker** construida una sola
 | Promoción            | [`promote.yml`](.github/workflows/promote.yml) al publicar el release (o a mano con el tag)                                                     | Aprobación del environment `production` → Railway despliega **el mismo digest** y verifica `/api/health` |
 | Rollback             | `promote.yml` con el tag de la versión anterior                                                                                                | El digest anterior, sin reconstruir nada                                                        |
 
-El `version` de `/api/health` lo inyecta el build (`APP_VERSION`): es la forma de probar que el digest que corre en producción es el del release promovido. Railway no construye desde el repositorio, solo ejecuta la imagen; la base es un servicio **PostgreSQL 16** del mismo proyecto, por red privada.
+El `version` de `/api/health` lo inyecta el build (`APP_VERSION`): es la forma de probar que el digest que corre en producción es el del release promovido. Railway no construye desde el repositorio, solo ejecuta la imagen; la base es un servicio **PostgreSQL 18** del mismo proyecto, por red privada.
 
 ### Promover una versión a producción
 
