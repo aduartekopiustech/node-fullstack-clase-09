@@ -176,6 +176,7 @@ Los datos de PostgreSQL se almacenan en el volumen local `./postgres` montado en
 | `npm start`        | `node src/server.js`                                                      | `.env` (`hospitaldb`)    | Ejecución estándar del servidor HTTP                           |
 | `npm run db:sync`  | `node scripts/sync.js` (`ensureNativeEnums` + `sync({ alter: true })`)    | `.env` (`hospitaldb`)    | Crear o sincronizar tablas y ENUMs sin vaciar registros        |
 | `npm run db:seed`  | `node scripts/seed.js` (`bulkCreate` con `ignoreDuplicates: true` + `findOrCreate` por email) | `.env` (`hospitaldb`)    | Sembrar las 5 especialidades base y los 3 usuarios de prueba de forma idempotente |
+| `npm run db:bootstrap-admin` | `node scripts/bootstrap-admin.js` (valida `ADMIN_EMAIL`/`ADMIN_PASSWORD` con las reglas de la API y crea un `ADMIN` activo) | La base del entorno (`DB_*`) | Crear el primer `ADMIN` de un entorno real (producción) sin credenciales en el repo; idempotente |
 | `npm run db:reset` | `node scripts/sync.js --force && node scripts/seed.js`                    | `.env` (`hospitaldb`)    | Recrear tablas y tipos ENUM desde cero y sembrar especialidades y usuarios de prueba |
 | `npm test`         | `node --env-file=.env.test --test --test-concurrency=1 "test/**/*.test.js"` | `.env.test` (`hospital_test`) | Ejecutar la suite completa de tests de integración aislados |
 

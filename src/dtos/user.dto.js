@@ -24,6 +24,18 @@ export const createUserDto = yup
   })
   .noUnknown(true, "Unknown fields are not allowed");
 
+// Bootstrap del primer ADMIN en producción (issue #23): mismos campos y
+// mismas reglas que el alta de usuarios, reusadas desde acá. Lo usa
+// scripts/bootstrap-admin.js, que lee los valores de variables de entorno;
+// el nombre llega con default, así que también es obligatorio en el contrato.
+export const bootstrapAdminDto = yup
+  .object({
+    name: name.required(),
+    email: email.required(),
+    password: password.required(),
+  })
+  .noUnknown(true, "Unknown fields are not allowed");
+
 // Actualizar: todo opcional, pero al menos un campo tiene que venir.
 export const updateUserDto = yup
   .object({ name, email, password })
