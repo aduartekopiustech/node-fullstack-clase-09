@@ -15,12 +15,41 @@ before(prepareDatabase);
 beforeEach(resetTables);
 after(closeDatabase);
 
+// Ejecuta `fn` con APP_VERSION en el valor pedido (undefined = sin definir) y
+// restaura el entorno al salir: el resto de la suite no debe ver el cambio.
+async function withAppVersion(value, fn) {
+  const previous = process.env.APP_VERSION;
+
+  if (value === undefined) {
+    delete process.env.APP_VERSION;
+  } else {
+    process.env.APP_VERSION = value;
+  }
+
+  try {
+    return await fn();
+  } finally {
+    if (previous === undefined) {
+      delete process.env.APP_VERSION;
+    } else {
+      process.env.APP_VERSION = previous;
+    }
+  }
+}
+
 describe("GET /api/health", () => {
-  it("returns 200 with ok status", async () => {
-    const res = await request.get("/api/health");
+  it("returns 200 with ok status and version dev when APP_VERSION is not set", async () => {
+    const res = await withAppVersion(undefined, () => request.get("/api/health"));
 
     assert.equal(res.status, 200);
-    assert.deepEqual(res.body, { status: "ok" });
+    assert.deepEqual(res.body, { status: "ok", version: "dev" });
+  });
+
+  it("returns the APP_VERSION of the running image (inglés: version)", async () => {
+    const res = await withAppVersion("0.0.0-test", () => request.get("/api/health"));
+
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body, { status: "ok", version: "0.0.0-test" });
   });
 });
 

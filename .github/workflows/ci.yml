@@ -1,0 +1,112 @@
+# CI de la API Hospital.
+#
+# Release Promotion (ver odd/tasks/railway-release-promotion.md, S1/S2): main
+# es la única rama de integración (trunk-based) y aquí no se despliega nada.
+# Este workflow solo verifica el código; la imagen Docker se construye UNA vez
+# en release.yml a partir de un tag SemVer (Build Once, Deploy Many).
+#
+# Se reutiliza desde release.yml con `uses: ./.github/workflows/ci.yml`
+# (workflow_call), así los tests que habilitan un release son exactamente los
+# mismos que corren en cada Pull Request.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_call:
+
+# Permiso mínimo: leer el repositorio. Los tests no necesitan secretos.
+permissions:
+  contents: read
+
+# Un push nuevo sobre la misma referencia cancela la corrida anterior.
+# Matar un build a medias es seguro: la imagen publicada solo nace en
+# release.yml, a partir de un tag ya validado.
+# El grupo lleva el prefijo `ci-` para no colisionar con el `release-*` de
+# release.yml cuando este workflow se invoca con workflow_call (GitHub usa el
+# nombre del workflow llamador en github.workflow, y un grupo compartido
+# cancelaría la corrida en curso).
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Tests (Node 22 + PostgreSQL 16)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    # Base de datos real, efímera y dedicada a tests dentro del runner.
+    # test/setup.js aborta si DB_NAME != hospital_test, así que nunca se
+    # apunta a una base compartida.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: hospital
+          POSTGRES_PASSWORD: hospital
+          POSTGRES_DB: hospital_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U hospital -d hospital_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configurar Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      # `npm test` ejecuta `node --env-file=.env.test`, así que el archivo tiene
+      # que existir. Se genera acá con valores de prueba NO secretos (no se leen
+      # .env ni secretos de GitHub): DB_* requeridas por src/config/database.js
+      # y JWT_SECRET (mínimo 32 caracteres, src/config/env.js).
+      - name: Crear .env.test para la base dedicada de CI
+        run: |
+          cat > .env.test <<'ENV'
+          DB_NAME=hospital_test
+          DB_USER=hospital
+          DB_PASSWORD=hospital
+          DB_HOST=127.0.0.1
+          DB_PORT=5432
+          JWT_SECRET=ci-only-test-secret-with-at-least-32-chars
+          ENV
+
+      - name: Ejecutar la suite de tests
+        run: npm test
+
+  docker:
+    name: Docker build (sin push)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      # Mismo Dockerfile que después usa release.yml, con los mismos build args
+      # que el artefacto real (APP_VERSION/GIT_SHA). Sin push: acá solo se
+      # comprueba que la imagen siga construyendo en cada PR y push a main.
+      - name: Construir la imagen
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          build-args: |
+            APP_VERSION=0.0.0-ci
+            GIT_SHA=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

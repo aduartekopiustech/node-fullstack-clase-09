@@ -39,7 +39,11 @@ paths:
       tags: [Health]
       summary: Health check
       operationId: getHealth
-      description: Public, no token required.
+      description: >-
+        Public, no token required. Also the Railway healthcheck path.
+        `version` is the APP_VERSION baked into the image at build time
+        (`dev` when the server runs from source), so an operator can prove
+        which artifact is running.
       security: []
       responses:
         "200":
@@ -48,15 +52,20 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [status]
+                required: [status, version]
                 properties:
                   status:
                     type: string
                     examples: [ok]
+                  version:
+                    type: string
+                    description: APP_VERSION of the running image (dev from source)
+                    examples: [dev]
               examples:
                 ok:
                   value:
                     status: ok
+                    version: dev
 
   /api/auth/login:
     post:

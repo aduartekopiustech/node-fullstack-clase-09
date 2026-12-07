@@ -348,7 +348,10 @@ describe("Public endpoints still respond without a token (issue #5)", () => {
     const res = await request.get("/api/health");
 
     assert.equal(res.status, 200);
-    assert.deepEqual(res.body, { status: "ok" });
+    assert.deepEqual(res.body, {
+      status: "ok",
+      version: process.env.APP_VERSION ?? "dev",
+    });
   });
 
   it("POST /api/auth/login returns 200 with valid credentials", async () => {

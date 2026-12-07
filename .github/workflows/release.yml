@@ -1,0 +1,273 @@
+# Release: tag SemVer -> tests -> build único -> GHCR -> GitHub Release.
+#
+# Release Promotion (S1/S2/S3/S5): la única forma de producir un artefacto
+# desplegable es empujar un tag `vX.Y.Z` sobre un commit de main. No hay ramas
+# por ambiente (develop/staging/production): el ambiente lo expresa el estado
+# del release, no la rama.
+#
+#   tag vX.Y.Z ──▶ tests (ci.yml) ──▶ build ONCE ──▶ GHCR (tag + digest)
+#                                              └─▶ GitHub Release (prerelease)
+#
+# La promoción a producción NO ocurre acá: promote.yml toma el digest de este
+# prerelease cuando un humano lo publica (release: released). Así el mismo
+# artefacto inmutable (Build Once, Deploy Many) es el que corre en Railway.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+
+# Un tag = un release. Nunca cancelar a mitad de camino: el build ya puede
+# haber empujado capas a GHCR, y el release debe quedar completo o no existir.
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  # Reutiliza el CI completo (Node 22 + PostgreSQL 16 + docker build) en vez
+  # de duplicar pasos: un tag rojo no llega a construir la imagen.
+  tests:
+    name: Tests (reusable ci.yml)
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  validate:
+    name: Validar SemVer y trunk-based
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.semver.outputs.version }}
+      short_sha: ${{ steps.semver.outputs.short_sha }}
+      created: ${{ steps.semver.outputs.created }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Historia completa: se necesita demostrar que el commit del tag es
+          # ancestro de origin/main.
+          fetch-depth: 0
+
+      - name: Validar tag SemVer y ancestría en main
+        id: semver
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+
+          # SemVer estricto (semver.org §9): vMAJOR.MINOR.PATCH y un
+          # prerelease opcional con identificadores separados por punto, nunca
+          # vacíos; un identificador numérico no lleva ceros a la izquierda
+          # (v1.2.3-0 es válido, v1.2.3-01 no). Se rechaza build metadata
+          # (+...): no representa otro artefacto.
+          if [[ ! "${tag}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$ ]]; then
+            echo "::error::El tag '${tag}' no es SemVer estricto (vMAJOR.MINOR.PATCH[-prerelease])"
+            exit 1
+          fi
+
+          # Trunk-based (S2): el tag tiene que apuntar a un commit que ya está
+          # en main. Un tag sobre un commit suelto no se puede promover.
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
+            echo "::error::El commit ${GITHUB_SHA} del tag ${tag} no es ancestro de origin/main (trunk-based)"
+            exit 1
+          fi
+
+          echo "version=${tag#v}" >> "${GITHUB_OUTPUT}"
+          echo "short_sha=$(git rev-parse --short "${GITHUB_SHA}")" >> "${GITHUB_OUTPUT}"
+          echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "${GITHUB_OUTPUT}"
+
+  build:
+    name: Build once + push GHCR + GitHub Release
+    runs-on: ubuntu-latest
+    needs: [validate, tests]
+    timeout-minutes: 30
+    # contents: write para crear/editar el GitHub Release (body con el digest);
+    # packages: write para publicar la imagen en GHCR.
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolver el nombre de la imagen
+        run: |
+          set -euo pipefail
+          # GHCR exige el nombre en minúsculas; el owner de GitHub no lo está
+          # garantizado (aduartekopiustech -> ghcr.io/aduartekopiustech/...).
+          image="ghcr.io/$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')/hospital-api"
+          echo "IMAGE=${image}" >> "${GITHUB_ENV}"
+          echo "Imagen: ${image}"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Login en GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Artefacto inmutable (S1): una versión publicada no se reescribe. Si el
+      # tag X.Y.Z ya existe, se compara el label OCI de revisión con el commit
+      # del tag: mismo commit → se reutiliza su digest y no se reconstruye (así
+      # un re-run completa un release fallido); otro commit → se corta, porque
+      # reconstruir movería la versión a otro digest. El login previo evita que
+      # un paquete privado se lea como "no existe".
+      - name: Verificar la versión publicada (reutilizar o cortar)
+        id: guard
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag_ref="${IMAGE}:${VERSION}"
+
+          # `imagetools inspect` sale 0 si el tag existe. Un código distinto de
+          # 0 puede ser "no existe" (camino feliz del build) o un error real de
+          # red, permisos o registry: solo el primero habilita el build.
+          if ! manifest="$(docker buildx imagetools inspect "${tag_ref}" --format '{{json .Manifest}}' 2>&1)"; then
+            if grep -qiE 'not found|manifest unknown|404' <<<"${manifest}"; then
+              echo "reuse=false" >> "${GITHUB_OUTPUT}"
+              echo "digest=" >> "${GITHUB_OUTPUT}"
+              echo "${tag_ref} no existe todavía: se construye"
+              exit 0
+            fi
+            echo "::error::No se pudo comprobar si ${tag_ref} ya existe (error distinto de \"no encontrado\"). Se corta para no reconstruir una versión que podría estar publicada."
+            echo "${manifest}"
+            exit 1
+          fi
+
+          digest="$(jq -r '.digest // empty' <<<"${manifest}")"
+          if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::${tag_ref} ya existe pero no se pudo leer su digest (obtenido: '${digest}'). Se corta para no reconstruir una versión publicada."
+            exit 1
+          fi
+
+          # La revisión se lee del config publicado: `.Image` es un mapa por
+          # plataforma en un índice y el config directo en un manifiesto único.
+          image_json="$(docker buildx imagetools inspect "${tag_ref}" --format '{{json .Image}}' 2>/dev/null || true)"
+          revision="$(jq -r '(."linux/amd64".config.Labels // .config.Labels // {}) | ."org.opencontainers.image.revision" // empty' <<<"${image_json}" 2>/dev/null || true)"
+
+          if [ "${revision}" = "${GITHUB_SHA}" ]; then
+            echo "reuse=true" >> "${GITHUB_OUTPUT}"
+            echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
+            echo "${tag_ref} ya lo construyó este commit: se reutiliza ${digest} sin reconstruir"
+            exit 0
+          fi
+
+          if [ -z "${revision}" ]; then
+            echo "::error::La imagen ${tag_ref} ya existe pero no se pudo leer el label org.opencontainers.image.revision (¿imagen anterior a este pipeline?). Se corta para no reconstruir una versión publicada: revisá el digest a mano con docker buildx imagetools inspect ${tag_ref}."
+            echo "${image_json}"
+            exit 1
+          fi
+
+          echo "::error::La versión ${VERSION} ya está publicada en GHCR (${tag_ref}) desde otro commit (${revision}): el artefacto es inmutable y no se reconstruye. Cortá un tag nuevo en main, por ejemplo el patch siguiente."
+          exit 1
+
+      # Único build de la versión, y solo si el guard no pudo reutilizar el
+      # digest publicado. `sha-<shortsha>` deja un alias trazable (útil para
+      # depurar); la referencia desplegable es el digest.
+      - name: Construir y publicar el artefacto inmutable
+        id: build
+        if: steps.guard.outputs.reuse != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64
+          tags: |
+            ${{ env.IMAGE }}:${{ needs.validate.outputs.version }}
+            ${{ env.IMAGE }}:sha-${{ needs.validate.outputs.short_sha }}
+          # Contrato de T1: APP_VERSION y GIT_SHA entran a la imagen y
+          # GET /api/health devuelve { status: "ok", version }.
+          build-args: |
+            APP_VERSION=${{ needs.validate.outputs.version }}
+            GIT_SHA=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.title=hospital-api
+            org.opencontainers.image.description=Hospital API (Kopius Academy Node.js, clase 9)
+            org.opencontainers.image.version=${{ needs.validate.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.created=${{ needs.validate.outputs.created }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Resumen del build
+        run: |
+          {
+            echo "### Artefacto publicado"
+            echo ""
+            echo "| Dato | Valor |"
+            echo "| --- | --- |"
+            echo "| Tag | \`${GITHUB_REF_NAME}\` |"
+            echo "| Versión | \`${{ needs.validate.outputs.version }}\` |"
+            echo "| Commit | \`${GITHUB_SHA}\` |"
+            echo "| Imagen | \`${IMAGE}:${{ needs.validate.outputs.version }}\` |"
+            echo "| Digest | \`${{ steps.build.outputs.digest || steps.guard.outputs.digest }}\` |"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      # GitHub Release en estado PRERELEASE: la imagen existe y es inmutable,
+      # pero todavía no está promovida. Publicar el release (desmarcar
+      # "prerelease") es el acto humano que dispara promote.yml (release:
+      # released) y por lo tanto el deploy a Railway.
+      - name: Crear el GitHub Release (prerelease) con la referencia inmutable
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          DIGEST: ${{ steps.build.outputs.digest || steps.guard.outputs.digest }}
+        run: |
+          set -euo pipefail
+          # Referencia inmutable: el tag de imagen puede moverse, el digest no.
+          # Es exactamente lo que Railway va a desplegar.
+          ref="${IMAGE}@${DIGEST}"
+          notes="$(mktemp)"
+          {
+            echo "## Artefacto inmutable (Release Promotion)"
+            echo ""
+            echo "| Dato | Valor |"
+            echo "| --- | --- |"
+            echo "| Versión | \`${VERSION}\` |"
+            echo "| Commit | \`${GITHUB_SHA}\` |"
+            echo "| Imagen | \`${ref}\` |"
+            echo ""
+            echo "~~~text"
+            echo "${ref}"
+            echo "~~~"
+            echo ""
+            echo "Este release se crea como **prerelease**. Al publicarlo, el"
+            echo "workflow \`promote.yml\` despliega exactamente ese digest en"
+            echo "Railway (environment \`production\`, con aprobación manual)."
+            echo "El artefacto no se reconstruye: Build Once, Deploy Many."
+            echo ""
+            echo "---"
+          } > "${notes}"
+
+          # Idempotente: re-ejecutar el workflow no debe fallar ni degradar un
+          # release ya publicado (si ya no es prerelease, promote.yml ya corrió
+          # o está en curso; volver a marcarlo prerelease lo sacaría del estado
+          # promovido).
+          body_file="$(mktemp)"
+          if gh release view "${TAG}" --json body -q .body > "${body_file}" 2>/dev/null; then
+            if grep -qF "${DIGEST}" "${body_file}"; then
+              echo "El release ${TAG} ya referencia ${DIGEST}; no hay nada que actualizar"
+            else
+              merged="$(mktemp)"
+              { cat "${notes}"; cat "${body_file}"; } > "${merged}"
+              gh release edit "${TAG}" --notes-file "${merged}"
+            fi
+          else
+            # `--notes` se antepone a las notas generadas automáticamente.
+            gh release create "${TAG}" \
+              --prerelease \
+              --title "${TAG}" \
+              --generate-notes \
+              --notes "$(cat "${notes}")"
+          fi
+
+          echo "Release ${TAG} (prerelease) con ${ref}"
