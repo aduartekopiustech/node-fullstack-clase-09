@@ -136,6 +136,33 @@ describe("OpenAPI contract (docs/openapi.yaml)", () => {
     assert.deepEqual(spec.security, BEARER);
   });
 
+  it("declares a relative server first, then Local and Production", () => {
+    // El primero tiene que ser relativo: Swagger UI lo resuelve contra la URL
+    // donde se abrió /docs, así "Try it out" apunta al mismo origen (Railway en
+    // producción) sin editar nada a mano.
+    assert.deepEqual(
+      spec.servers.map(({ url }) => url),
+      [
+        "/",
+        "http://localhost:3000",
+        "https://api-production-c170d3d7.up.railway.app",
+      ],
+    );
+
+    for (const server of spec.servers) {
+      assert.equal(typeof server.description, "string", server.url);
+      assert.match(server.description, /\S/, server.url);
+    }
+
+    // OpenAPI concatena server.url + path y swagger-client recorta la "/"
+    // final del server: el resultado no puede llevar "//".
+    const [sameOrigin] = spec.servers;
+    const base = sameOrigin.url.replace(/\/$/, "");
+    for (const path of Object.keys(spec.paths)) {
+      assert.doesNotMatch(`${base}${path}`, /\/\//, path);
+    }
+  });
+
   it("documents every Express /api route and nothing else", () => {
     const fromExpress = [...expressOperations()].sort();
     const fromSpec = specOperations()

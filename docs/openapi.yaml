@@ -11,8 +11,15 @@ info:
     token expires, POST /api/auth/refresh returns a new pair.
   version: 1.0.0
 servers:
+  # Relativo primero: Swagger UI lo resuelve contra la URL donde se abrió /docs,
+  # así "Try it out" pega contra el mismo origen (Railway en producción) sin
+  # que nadie tenga que cambiar de servidor a mano.
+  - url: /
+    description: Same origin (where Swagger UI is served)
   - url: http://localhost:3000
     description: Local
+  - url: https://api-production-c170d3d7.up.railway.app
+    description: Production (Railway)
 security:
   - bearerAuth: []
 tags:
