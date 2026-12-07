@@ -34,7 +34,7 @@ Archivos que participan: [`Dockerfile`](../Dockerfile), [`.dockerignore`](../.do
     │             con el digest en el cuerpo                           │
     └──────────────────────────────────────────────────────────────────┘
               │
-              │  acto humano: publicar el release (desmarcar prerelease)
+              │  acto humano: publicar el release (Release label → Latest)
               ▼
     ┌──────────────────────────────────────────────────────────────────┐
     │ promote.yml   (on: release released | workflow_dispatch)         │
@@ -231,7 +231,7 @@ Dónde ver el digest:
 **Opción A (recomendada): publicar el release.**
 
 1. GitHub → **Releases** → el prerelease `vX.Y.Z` → **Edit**.
-2. Desmarcar **"Set as a pre-release"** y guardar (`Update release`).
+2. En **Release label** elegir **`Latest`** y guardar (`Update release`). El selector muestra `None` / `Pre-release` / `Latest`; en el **primer** release del repositorio solo aparecen `None` y `Pre-release`, así que en ese caso se elige `None`. (En la UI anterior esto era desmarcar "Set as a pre-release".)
 3. Se dispara `promote.yml` (`release: released`) y el job queda esperando en el environment `production`.
 4. Actions → la corrida de **Promote** → **Review deployments** → aprobar. Recién ahí corre el deploy.
 
