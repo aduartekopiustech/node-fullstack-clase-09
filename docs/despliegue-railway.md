@@ -139,6 +139,8 @@ Se hace en el dashboard de Railway, dentro de **un único proyecto** (por ejempl
 | `Postgres` | template PostgreSQL 16              | las del template (`PGHOST`, `PGPORT`, …)                                                                  | solo red privada                   |
 | `api`      | Docker Image `ghcr.io/…@sha256:…`   | `DB_*` (reference variables), `JWT_SECRET`, `REFRESH_TOKEN_TTL_DAYS`, `CORS_ORIGIN`, `DB_LOGGING`, `PORT=8080` | dominio HTTPS (target port 8080) + `/api/health` |
 
+Las únicas variables temporales son `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NAME` del bootstrap del primer admin (§5): se cargan en el servicio `api` solo para correr `npm run db:bootstrap-admin` una vez y después se borra `ADMIN_PASSWORD`.
+
 ---
 
 ## 3. Configuración en GitHub (una sola vez)
@@ -257,7 +259,7 @@ curl -s  https://hospital-api-production-xxxx.up.railway.app/openapi.yaml | head
 curl -s  https://hospital-api-production-xxxx.up.railway.app/docs/ | head -5          # Swagger UI
 ```
 
-Login y operaciones protegidas requieren un usuario en la base: ver §5 (no hay bootstrap de admin en producción).
+Login y operaciones protegidas requieren un usuario en la base: el primer `ADMIN` se crea una sola vez con `npm run db:bootstrap-admin` (ver §5).
 
 ### 4.4 Rollback
 
@@ -270,7 +272,7 @@ El rollback **no revierte commits ni reconstruye**: vuelve a desplegar un digest
 Es el mismo mecanismo de la promoción (`imagetools inspect` sobre un tag ya publicado → `serviceInstanceUpdate` con `source.image` por digest → `serviceInstanceDeployV2` → polling hasta `SUCCESS`), así que el rollback tarda lo que tarda un deploy y no depende de que el build funcione.
 
 > [!WARNING]
-> Rollback de la **aplicación** no es rollback del **esquema**. El pre-deploy `db:sync (alter: true)` corre también con la imagen anterior, y esa imagen no conoce las columnas que agregó la versión más nueva: pueden quedar huérfanas o ser eliminadas. Antes de hacer rollback después de un cambio de modelos, revisar el SQL del pre-deploy y decidir a conciencia (§5).
+> Rollback de la **aplicación** no es rollback del **esquema**. El pre-deploy `db:sync (alter: true)` corre también con la imagen anterior, y esa imagen no conoce las columnas que agregó la versión más nueva: pueden quedar huérfanas o ser eliminadas. Antes de hacer rollback después de un cambio de modelos, revisar el SQL del pre-deploy y decidir a conciencia (§6).
 
 Alternativa manual (sin aprobación registrada): cambiar `Settings → Source → Docker Image` a `ghcr.io/…@sha256:…` de la versión anterior y redesplegar. Se prefiere el workflow porque deja rastro de quién aprobó qué y ejecuta el smoke test.
 
@@ -300,10 +302,97 @@ Para depurar desde la terminal: `railway link` (una vez), `railway status`, `rai
 
 ---
 
-## 5. Pendientes conocidos
+## 5. Crear el primer ADMIN en producción (una sola vez)
 
-- **No hay bootstrap de administrador en producción.** El pre-deploy solo corre `db:sync`: crea tablas vacías, sin usuarios ni especialidades. Hasta que exista un usuario `ADMIN`, `POST /api/auth/login` responde `401` y no se puede operar la API.
-  **`npm run db:seed` NO debe ejecutarse en producción**: siembra credenciales fijas y públicas (`admin@hospital.local` / `Admin123!`, documentadas en el README §8). El primer admin tiene que crearse a mano, con contraseña propia guardada como hash bcrypt, y el catálogo de especialidades, por la API con ese admin. Es trabajo pendiente, no parte de este pipeline.
+El pre-deploy solo corre `db:sync`: crea las tablas vacías, sin usuarios. Hasta que exista un usuario `ADMIN`, `POST /api/auth/login` responde `401` y no se puede operar la API (el resto de la API exige `Authorization: Bearer <token>`).
+
+El primer admin se crea con [`scripts/bootstrap-admin.js`](../scripts/bootstrap-admin.js), que ya viaja dentro de la imagen (`scripts/` se copia en el `Dockerfile`):
+
+| Variable         | Obligatoria | Uso                                                                                                                |
+| ---------------- | ----------- | ------------------------------------------------------------------------------------------------------------------ |
+| `ADMIN_EMAIL`    | sí          | Email del admin. Se normaliza igual que en la API (trim + minúsculas) y es la clave de idempotencia.                |
+| `ADMIN_PASSWORD` | sí          | Contraseña en claro, **solo** el tiempo que dura el bootstrap. Se guarda como hash bcrypt (`$2b$12$…`).             |
+| `ADMIN_NAME`     | no          | Nombre visible. Por defecto `Administrator`.                                                                        |
+
+Qué garantiza el script:
+
+- **Valida antes de conectarse** con las mismas reglas que `POST /api/users` (`src/dtos/user.dto.js`): email válido, contraseña de 8 a 72 caracteres, nombre de 2 a 120. Si falta `ADMIN_EMAIL`/`ADMIN_PASSWORD` o el valor no cumple, escribe el error en **stderr** y termina con código `1` **sin tocar la base**.
+- **Es idempotente**: si el email ya existe no modifica nada (ni rol, ni contraseña, ni estado) y termina con código `0` con `Admin user <email> already exists: nothing to do`. Para cambiar la contraseña después hay que usar `PATCH /api/users/:id` con el token del admin, no volver a correr el script.
+- **Nunca imprime la contraseña ni el hash**: solo el email y si el usuario se creó o ya existía.
+
+### 5.1 Ejecutarlo dentro del servicio (camino recomendado)
+
+La base de Railway **no está expuesta**: `DB_HOST` es una reference variable que resuelve a `postgres.railway.internal`, un hostname que solo existe dentro de la red privada del proyecto. Por eso `railway run npm run db:bootstrap-admin` **no sirve**: [`railway run`](https://docs.railway.com/reference/cli-api) ejecuta el comando **en tu máquina** con las variables del environment, así que el proceso intentaría conectarse a `postgres.railway.internal` desde tu red y fallaría. La forma correcta es ejecutarlo **dentro del contenedor del servicio `api`**, que sí está en esa red.
+
+1. **Cargar las variables solo en el servicio `api`** (nunca en el repositorio, nunca en la imagen). Desde el dashboard: `api → Variables → New Variable`, o con la CLI, que además dispara un redeploy para que la instancia nueva las tenga:
+
+   ```bash
+   railway link                                    # una sola vez
+   railway variable set ADMIN_EMAIL=tu-email@dominio.com --service api
+   railway variable set ADMIN_NAME="Ariel Duarte" --service api
+   echo "tu-password-elegida" | railway variable set ADMIN_PASSWORD --stdin --service api
+   ```
+
+   El `--stdin` evita que la contraseña quede en el historial del shell. Esperar a que el servicio vuelva a estar sano (`railway logs --service api`) antes del paso siguiente: el `railway ssh` se conecta a la instancia activa.
+
+2. **Abrir una shell dentro del servicio y correr el script una sola vez**:
+
+   ```bash
+   railway ssh --service api
+   # ya dentro del contenedor, con las DB_* y las ADMIN_* del servicio:
+   npm run db:bootstrap-admin
+   # Admin user tu-email@dominio.com created
+   exit
+   ```
+
+3. **Verificar el login** (esto se puede hacer desde cualquier máquina):
+
+   ```bash
+   curl -s -X POST https://hospital-api-production-xxxx.up.railway.app/api/auth/login \
+     -H 'Content-Type: application/json' \
+     -d '{"email":"tu-email@dominio.com","password":"tu-password-elegida"}'
+   # {"data":{"accessToken":"eyJhbGciOi…","tokenType":"Bearer","expiresIn":900,…}}
+   ```
+
+   Con ese `accessToken`, `GET /api/auth/me` devuelve `"role": "ADMIN"`. Con el admin ya se puede crear el catálogo (especialidades, doctores, enfermeros) por la API.
+
+4. **Borrar `ADMIN_PASSWORD` de las variables del servicio.** Es lo único que evita que la contraseña quede guardada en Railway después del bootstrap:
+
+   ```bash
+   railway variable delete ADMIN_PASSWORD --service api
+   ```
+
+   En el dashboard: `api → Variables → ADMIN_PASSWORD → Delete`. Opcionalmente borrar también `ADMIN_EMAIL` y `ADMIN_NAME` (no son secretos, pero el script ya no los necesita). **Re-ejecutar el script después de esto falla con `Missing required environment variable: ADMIN_PASSWORD` y no toca la base**: es el comportamiento esperado.
+
+> [!IMPORTANT]
+> El `railway ssh` se hace sobre la instancia activa de la imagen promovida, así que corre el `scripts/bootstrap-admin.js` de ese digest. Si el servicio tiene más de una réplica, el script se ejecuta una vez en la instancia a la que te conectaste; el `findOrCreate` por email más el índice único de `users.email` impiden duplicados aunque se corra desde dos instancias a la vez.
+
+### 5.2 Alternativa: `railway run` desde la máquina (requiere exponer la base)
+
+Si algún día el servicio `Postgres` tiene **TCP Proxy** (público), `railway run` funciona, pero hay que apuntar `DB_HOST`/`DB_PORT` al proxy porque las variables del servicio traen el host privado:
+
+```bash
+# Valores del TCP Proxy del servicio Postgres (dashboard → Postgres → Settings → Networking)
+DB_HOST=<tcp-proxy-domain> DB_PORT=<tcp-proxy-port> \
+ADMIN_EMAIL=tu-email@dominio.com ADMIN_PASSWORD='tu-password-elegida' \
+railway run --service api -- npm run db:bootstrap-admin
+```
+
+No es el camino recomendado: expone la base a internet solo para un comando que se corre una vez.
+
+### 5.3 `npm run db:seed` NO se usa en producción
+
+`npm run db:seed` crea usuarios con **contraseñas fijas escritas en el código** (`admin@hospital.local` / `Admin123!`, `doctor@hospital.local` / `Doctor123!`, `receptionist@hospital.local` / `Receptionist123!`), documentadas en el README §8. El repositorio es público: cualquiera puede leerlas y entrar como `ADMIN` a la API de producción. **Nunca** lo agregues al pre-deploy ni lo corras contra la base de Railway. En producción:
+
+- Usuarios: solo el primero con `npm run db:bootstrap-admin`; los demás, por `POST /api/users` con el token del admin.
+- Catálogo: las especialidades se crean por la API (`POST /api/specialties`), no con el seed.
+
+---
+
+## 6. Pendientes conocidos
+
+- **Especialidades y datos iniciales de producción.** El bootstrap del §5 crea el primer `ADMIN`; el catálogo de especialidades, doctores y enfermeros se carga por la API con ese admin. No hay seed de producción ni migraciones de datos iniciales.
+- **`npm run db:seed` no se usa en producción** (§5.3): siembra credenciales fijas y públicas. Tampoco está en el pre-deploy de Railway.
 - **`sync` en lugar de migraciones.** `npm run db:sync` es una decisión temporal (S4, L3): `alter: true` puede borrar columnas con datos. Mientras no haya migraciones (trabajo posterior del curso), cada cambio de modelos exige leer el SQL del pre-deploy antes de aprobar la promoción, y el rollback de la app no revierte el esquema.
 - **El pipeline ya corrió una vez en GitHub (y encontró dos bugs silenciosos).** La primera corrida real fue la de v1.0.0 (run 47866924935): `railway environment edit … source.image` respondió `{"committed":false,"message":"No changes to apply"}` con exit 0 y el servicio quedó con `source: null`; `railway redeploy --from-source` respondió `{"success":true}` sin desplegar nada; y el smoke falló porque `PRODUCTION_URL` estaba cargada sin esquema. `promote.yml` ahora aplica la fuente con `serviceInstanceUpdate`, verifica el resultado con un read-back, despliega con `serviceInstanceDeployV2`, espera el estado del deployment y normaliza `PRODUCTION_URL`. Falta re-ejecutar la promoción de v1.0.0 (opción B de §4.2) para confirmar el camino completo en Actions.
 - **Solo producción (S5).** No hay staging: el único gate entre un tag y los usuarios es la aprobación del environment más el smoke test. Y como la imagen es pública, cualquiera puede descargarla; el contenido de la imagen no tiene secretos (`.dockerignore` excluye los archivos de entorno), pero es una decisión consciente.

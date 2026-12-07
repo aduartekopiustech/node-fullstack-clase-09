@@ -6,6 +6,7 @@
     "dev": "node --watch src/server.js",
     "db:sync": "node scripts/sync.js",
     "db:seed": "node scripts/seed.js",
+    "db:bootstrap-admin": "node scripts/bootstrap-admin.js",
     "db:reset": "node scripts/sync.js --force && node scripts/seed.js",
     "test": "node --env-file=.env.test --test --test-concurrency=1 \"test/**/*.test.js\""
   },

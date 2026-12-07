@@ -745,6 +745,7 @@ Definidos en [`package.json`](package.json):
 | `npm start`        | `node src/server.js`                                                                     | `.env` → `hospitaldb`         | Ejecución estándar, sin recarga                                            |
 | `npm run db:sync`  | `node scripts/sync.js` (ENUMs + `sync({ alter: true })`)                                  | `.env` → `hospitaldb`         | Crear o actualizar tablas sin vaciar registros                              |
 | `npm run db:seed`  | `node scripts/seed.js` (5 especialidades + 3 usuarios, idempotente)                       | `.env` → `hospitaldb`         | Sembrar datos de prueba sin borrar nada                                    |
+| `npm run db:bootstrap-admin` | `node scripts/bootstrap-admin.js` (lee `ADMIN_EMAIL`, `ADMIN_PASSWORD` y opcional `ADMIN_NAME`) | La base del entorno (`DB_*`) | Crear el primer `ADMIN` de un entorno real sin credenciales en el repo (issue #23) |
 | `npm run db:reset` | `node scripts/sync.js --force && node scripts/seed.js`                                    | `.env` → `hospitaldb`         | Recrear todo desde cero (**borra datos**)                                  |
 | `npm test`         | `node --env-file=.env.test --test --test-concurrency=1 "test/**/*.test.js"`                | `.env.test` → `hospital_test` | Suite de integración aislada (nunca toca la base de desarrollo)             |
 
@@ -759,7 +760,7 @@ Definidos en [`package.json`](package.json):
 | `receptionist@hospital.local` | `Receptionist123!` | `RECEPTIONIST` |
 
 > [!CAUTION]
-> Estas credenciales son **solo para desarrollo y tests**. Nunca las uses en un entorno real: viven en el repositorio porque el script que las siembra es parte del material de la clase.
+> Estas credenciales son **solo para desarrollo y tests**. Nunca las uses en un entorno real: viven en el repositorio porque el script que las siembra es parte del material de la clase. En producción el primer `ADMIN` se crea con `npm run db:bootstrap-admin`, que toma `ADMIN_EMAIL` y `ADMIN_PASSWORD` de variables de entorno (ver [`docs/despliegue-railway.md`](docs/despliegue-railway.md) §5).
 
 ### Autenticación paso a paso
 
