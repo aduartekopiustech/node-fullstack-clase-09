@@ -259,6 +259,8 @@ curl -s  https://hospital-api-production-xxxx.up.railway.app/openapi.yaml | head
 curl -s  https://hospital-api-production-xxxx.up.railway.app/docs/ | head -5          # Swagger UI
 ```
 
+En `/docs/` el selector **Servers** arranca en el servidor relativo `/` (el mismo origen donde se abrió Swagger UI), así que **Try it out** ya pega contra producción; `Local` y `Production (Railway)` quedan como entradas explícitas del selector.
+
 Login y operaciones protegidas requieren un usuario en la base: el primer `ADMIN` se crea una sola vez con `npm run db:bootstrap-admin` (ver §5).
 
 ### 4.4 Rollback
